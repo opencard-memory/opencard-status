@@ -51,7 +51,7 @@ const SERVICES = [
     checkUrl: "https://koreabrawl.duckdns.org:1082/api/health", expectBody: '"ok":true',
   },
   {
-    id: "cloud", name: "OpenCard Web Cloud", nameEn: "OpenCard Web Cloud",
+    id: "cloud", name: "OpenCard Cloud", nameEn: "OpenCard Cloud",
     desc: "무료 Alpine 컨테이너 클라우드 콘솔", descEn: "Free Alpine container cloud console",
     category: "cloud", url: "https://cloud.opencard.uk",
   },
@@ -62,17 +62,17 @@ const SERVICES = [
     checkUrl: "https://account.opencard.uk/api/health", expectBody: '"ok":true',
   },
   {
-    id: "chat", name: "AI Chat", nameEn: "AI Chat",
+    id: "chat", name: "OpenCard AI", nameEn: "OpenCard AI",
     desc: "AI와 바로 대화하는 채팅 서비스", descEn: "Chat with AI right away",
     category: "ai", url: "https://chat.opencard.uk",
   },
   {
-    id: "aiapihost", name: "AI API Chat", nameEn: "AI API Chat",
+    id: "aiapihost", name: "OpenCard AI Studio", nameEn: "OpenCard AI Studio",
     desc: "내 API로 연결해 AI와 대화", descEn: "Chat with AI through your own API",
     category: "ai", url: "https://aiapihost.opencard.uk",
   },
   {
-    id: "codemaker", name: "Codemaker", nameEn: "Codemaker",
+    id: "codemaker", name: "OpenCard Code", nameEn: "OpenCard Code",
     desc: "AI 코드 생성 서비스", descEn: "AI code generation service",
     category: "ai", url: "https://codemaker.opencard.uk",
   },
@@ -82,17 +82,12 @@ const SERVICES = [
     category: "ai", url: "https://aidualtalk.pages.dev",
   },
   {
-    id: "aigemini", name: "Gemini AI 테스트", nameEn: "Gemini AI Test",
-    desc: "Gemini AI 테스트 페이지", descEn: "Gemini AI test page",
-    category: "ai", url: "https://ai.joygonews.uk",
-  },
-  {
-    id: "seoulmetrovoice", name: "Seoul Metro TTS", nameEn: "Seoul Metro TTS",
+    id: "seoulmetrovoice", name: "OpenCard Voice", nameEn: "OpenCard Voice",
     desc: "서울 지하철 안내 음성 생성", descEn: "Seoul Metro announcement voice synthesis",
     category: "metro", url: "https://seoulmetrovoice.opencard.uk",
   },
   {
-    id: "seoulmetroscreen", name: "Seoul Metro Screen", nameEn: "Seoul Metro Screen",
+    id: "seoulmetroscreen", name: "OpenCard Metro", nameEn: "OpenCard Metro",
     desc: "서울 지하철 안내 화면", descEn: "Seoul Metro announcement screen",
     category: "metro", url: "https://seoulmetroscreen.opencard.uk",
   },
@@ -112,12 +107,12 @@ const SERVICES = [
     category: "news", url: "https://jegatv.joygonews.uk",
   },
   {
-    id: "message", name: "Message", nameEn: "Message",
+    id: "message", name: "OpenCard Message", nameEn: "OpenCard Message",
     desc: "메시지를 주고받는 메신저", descEn: "Send and receive messages",
     category: "tool", url: "https://message.opencard.uk",
   },
   {
-    id: "pdfeditor", name: "PDF Text Editor", nameEn: "PDF Text Editor",
+    id: "pdfeditor", name: "OpenCard PDF", nameEn: "OpenCard PDF",
     desc: "PDF 속 텍스트 편집 도구", descEn: "Edit text inside PDF files",
     category: "tool", url: "https://pdf.opencard.uk",
   },
@@ -1205,7 +1200,7 @@ async function handleFetch(request, env) {
       status: 204,
       headers: {
         "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Admin-Token",
         "Access-Control-Max-Age": "86400",
       },

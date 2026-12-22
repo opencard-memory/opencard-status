@@ -10,19 +10,19 @@
 | --- | --- |
 | 프론트엔드 + API + Cron | Cloudflare Worker `opencard-status` (단일 ES 모듈, `dist/worker.js`) |
 | 상태 저장 | Workers KV 네임스페이스 `opencard-status` (바인딩 `STATUS_KV`, 키 `state:v1`·`sub:<token>`) |
-| 헬스 체크 | Cron Trigger `*/5 * * * *` (5분마다 17개 서비스 점검, 첫 응답 200·본문 확인·응답 시간 기록) |
+| 헬스 체크 | Cron Trigger `*/5 * * * *` (5분마다 16개 서비스 점검, 첫 응답 200·본문 확인·응답 시간 기록) |
 | 이메일 알림 | Resend API (`status@opencard.uk`, 도메인 `opencard.uk` DKIM/SPF 검증 완료) |
 | 도메인 | `status.opencard.uk` — Workers Custom Domain (Cloudflare DNS `opencard.uk` 존) |
 | 정적 자산 | `public/` — `/`, `/terms`, `/privacy`, `/admin`, `/robots.txt`, `/sitemap.xml`, `/404` |
 
-## 모니터링 대상 (17개 · OpenNavi 제외)
+## 모니터링 대상 (16개 · OpenNavi 제외)
 
-핵심: `www.opencard.uk`, OpenCard API(`koreabrawl.duckdns.org:1082/api/health`)
-클라우드·계정: `cloud.opencard.uk`, `account.opencard.uk`(`/api/health`)
-AI: `chat.opencard.uk`, `aiapihost.opencard.uk`, `codemaker.opencard.uk`, `aidualtalk.pages.dev`, `ai.joygonews.uk`
-서울 지하철: `seoulmetrovoice.opencard.uk`, `seoulmetroscreen.opencard.uk`
-뉴스·미디어: `www.joygonews.uk`, `m.joygonews.uk`, `jegatv.joygonews.uk`
-도구: `message.opencard.uk`, `pdf.opencard.uk`, `keepfree.opencard.uk`
+핵심: OpenCard 홈페이지(`www.opencard.uk`), OpenCard API(`koreabrawl.duckdns.org:1082/api/health`)
+클라우드·계정: OpenCard Cloud(`cloud.opencard.uk`), OpenCard One(`account.opencard.uk` `/api/health`)
+AI: OpenCard AI(`chat.opencard.uk`), OpenCard AI Studio(`aiapihost.opencard.uk`), OpenCard Code(`codemaker.opencard.uk`), AI 무한 토론장(`aidualtalk.pages.dev`)
+서울 지하철: OpenCard Voice(`seoulmetrovoice.opencard.uk`), OpenCard Metro(`seoulmetroscreen.opencard.uk`)
+뉴스·미디어: 조이고뉴스 2(`www.joygonews.uk`, `m.joygonews.uk`), JEGA TV(`jegatv.joygonews.uk`)
+도구: OpenCard Message(`message.opencard.uk`), OpenCard PDF(`pdf.opencard.uk`), OPEN ANDROID 모니터(`keepfree.opencard.uk`)
 
 ## 기능
 
@@ -33,7 +33,7 @@ AI: `chat.opencard.uk`, `aiapihost.opencard.uk`, `codemaker.opencard.uk`, `aidua
 - **이메일 알림**: 구독 → 확인 메일 링크 → 구독 완료. 장애 발생·복구·업데이트·정기점검 등록 시 구독자에게 한국어/영어로 발송. 모든 메일 하단에 수신 해지 링크(`List-Unsubscribe` 헤더 포함).
 - **한국어·영어**: `KO/EN` 토글, `detectLang()`(`?lang=` → `localStorage` → `navigator.languages`) 자동 감지
 - **SEO**: `robots.txt`, `sitemap.xml`, canonical, hreflang, Open Graph, JSON-LD
-- **디자인**: OpenCard Web Cloud와 같은 다크/모던 UI, 모바일 390×844 최적화
+- **디자인**: OpenCard Cloud와 같은 다크/모던 UI, 모바일 390×844 최적화
 
 ## API
 
@@ -129,5 +129,5 @@ wrangler.toml          참고용 Wrangler 설정 (REST 배포와 동일 구성)
 
 ## 문의
 
-- 일반 문의: cloud@opencard.uk
+- 일반 문의: OpenCard Support (https://support.opencard.uk)
 - 소스: https://github.com/opencard-memory/opencard-status (MIT)
