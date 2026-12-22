@@ -80,6 +80,7 @@ python3 scripts/deploy.py
 ### Cloudflare 리소스
 
 - Worker: `opencard-status` · Cron: `*/5 * * * *` · 바인딩: `STATUS_KV`(KV `opencard-status`), `STATUS_ADMIN_TOKEN`, `RESEND_API_KEY`, `SITE_URL`
+- 서비스 바인딩: `SVC_DEVELOPERS`·`SVC_SUPPORT`·`SVC_BLOG`·`SVC_PASTE`·`SVC_GO` — 같은 `opencard.uk` 존의 다른 Worker는 공개 도메인으로 fetch하면 더미 오리진(AAAA `100::`)으로 가 522가 되므로, 서비스 바인딩으로 직접 호출해 점검합니다(`scripts/deploy.py`가 바인딩을 함께 업로드).
 - 라우트: Zone `opencard.uk`의 Worker Route `status.opencard.uk/*` → `opencard-status` + 프록시 DNS `status` AAAA `100::` (Cloudflare가 Worker에서 응답). `scripts/deploy.py`가 자동으로 맞춥니다.
 
 ### Workers Free 플랜 한도 설계
