@@ -1,0 +1,11 @@
+{
+  "name": "opencard-status",
+  "version": "1.0.0",
+  "private": true,
+  "description": "OpenCard Status — status.opencard.uk (Cloudflare Workers + KV + Cron, Resend email alerts)",
+  "license": "MIT",
+  "scripts": {
+    "build": "python3 scripts/build.py",
+    "deploy": "python3 scripts/deploy.py"
+  }
+}

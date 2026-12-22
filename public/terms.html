@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>이용약관 · OpenCard Status</title>
+<meta name="description" content="OpenCard Status(status.opencard.uk) 서비스 이용약관 — 서비스 상태 정보의 성격, 이메일 알림, 면책 및 준거법 안내 (KO/EN).">
+<meta name="robots" content="index, follow">
+<link rel="canonical" href="https://status.opencard.uk/terms">
+<link rel="alternate" hreflang="ko" href="https://status.opencard.uk/terms">
+<link rel="alternate" hreflang="en" href="https://status.opencard.uk/terms?lang=en">
+<meta property="og:title" content="이용약관 · OpenCard Status">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://status.opencard.uk/terms">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232f5bff'/%3E%3Cstop offset='1' stop-color='%237c5cff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M8 34h12l5-12 8 22 6-14 4 4h13' fill='none' stroke='%23fff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body data-title-ko="이용약관 · OpenCard Status" data-title-en="Terms of Service · OpenCard Status">
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="/" aria-label="OpenCard Status">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l2.5-6 5 12 2.5-6h6"/></svg>
+      </span>
+      <span class="brand-text">
+        <strong>OpenCard Status</strong>
+        <span class="brand-sub" data-lang-label="brandSub">서비스 운영 상태</span>
+      </span>
+    </a>
+    <nav class="topnav" aria-label="Main">
+      <a class="topnav-link" href="https://www.opencard.uk" target="_blank" rel="noopener" data-lang-label="navHome">OpenCard 홈</a>
+      <div class="lang-switch" role="group" aria-label="Language / 언어">
+        <button type="button" data-lang="ko" aria-pressed="true">KO</button>
+        <button type="button" data-lang="en" aria-pressed="false">EN</button>
+      </div>
+    </nav>
+  </div>
+</header>
+
+<div class="legal-wrap">
+  <a class="legal-back" href="/" data-lang-label="back">← OpenCard Status로 돌아가기</a>
+
+  <div data-lang-block="ko">
+    <div class="legal-box">
+      <h1>OpenCard Status 이용약관</h1>
+      <p class="legal-meta">시행일: 2026년 12월 22일 · 서비스: https://status.opencard.uk</p>
+
+      <h2>제1조 (목적)</h2>
+      <p>이 약관은 OpenCard(이하 "운영자")가 제공하는 OpenCard Status 서비스(https://status.opencard.uk, 이하 "서비스")의 이용 조건과 절차, 운영자와 이용자의 권리·의무 및 책임 사항을 규정함을 목적으로 합니다.</p>
+
+      <h2>제2조 (서비스의 내용)</h2>
+      <ul>
+        <li>서비스는 OpenCard가 운영하는 웹 서비스·API의 실시간 운영 상태, 최근 90일 가동률과 응답 시간, 장애 이력 및 정기점검 일정을 자동 점검 결과를 바탕으로 안내합니다.</li>
+        <li>서비스는 OpenCard 홈서버와 분리된 외부 인프라(Cloudflare Workers·KV)에서 동작하며, OpenNavi는 모니터링 대상에서 제외됩니다.</li>
+        <li>이용자는 이메일 주소를 등록하여 장애·복구·정기점검 알림을 받을 수 있습니다.</li>
+      </ul>
+
+      <h2>제3조 (정보의 성격과 한계)</h2>
+      <ul>
+        <li>서비스가 표시하는 상태·가동률·응답 시간은 일정 간격으로 수행되는 자동 점검의 결과로, 참고용 정보입니다. 실제 서비스 상태와 시점·지역·네트워크 환경에 따라 차이가 있을 수 있습니다.</li>
+        <li>서비스는 어떠한 수준의 가동률이나 응답 시간도 법적으로 보증하지 않으며, 개별 서비스(OpenCard Web Cloud, OpenCard One 등)의 이용약관에 정한 책임 범위가 우선합니다.</li>
+        <li>점검 주기(현재 약 5분) 사이에 발생한 일시적인 장애는 표시되지 않거나 지연 반영될 수 있습니다.</li>
+      </ul>
+
+      <h2>제4조 (이메일 알림)</h2>
+      <ul>
+        <li>이메일 알림 구독은 이용자가 이메일 주소를 입력하고 확인 메일의 링크를 눌러야 완료됩니다.</li>
+        <li>이용자는 언제든지 알림 메일 하단의 수신 해지 링크로 구독을 해지할 수 있으며, 해지 즉시 등록된 이메일 주소는 삭제됩니다.</li>
+        <li>이메일 발송 지연·누락·중복 또는 발송 대행사의 사정으로 인한 수신 실패가 발생할 수 있으며, 운영자는 이에 대해 책임을 지지 않습니다.</li>
+        <li>타인의 이메일 주소를 도용하거나 허위로 등록해서는 안 됩니다.</li>
+      </ul>
+
+      <h2>제5조 (금지 행위)</h2>
+      <p>이용자는 다음 행위를 해서는 안 됩니다.</p>
+      <ul>
+        <li>자동화된 도구로 서비스 또는 API에 과도한 요청을 보내 운영을 방해하는 행위</li>
+        <li>서비스의 정상적인 운영을 방해하거나 허위 정보를 유포하는 행위</li>
+        <li>관계 법령 또는 공공질서·선량한 풍속에 위반되는 행위</li>
+      </ul>
+
+      <h2>제6조 (서비스의 변경·중단)</h2>
+      <ul>
+        <li>운영자는 서비스의 내용을 변경하거나 제공을 일시적·영구적으로 중단할 수 있으며, 중요한 변경은 서비스 화면 또는 공지로 안내합니다.</li>
+        <li>정기점검 일정은 사정에 따라 변경·취소될 수 있습니다.</li>
+      </ul>
+
+      <h2>제7조 (면책)</h2>
+      <ul>
+        <li>운영자는 천재지변, 정전, 통신 장애, 외부 서비스(Cloudflare, Resend 등) 장애, 이용자의 귀책사유 등 불가항력으로 인한 서비스 중단·정보 누락에 대해 책임을 지지 않습니다.</li>
+        <li>운영자는 서비스 정보의 이용 또는 이용 불가로 인해 발생한 간접적·부수적 손해(기대 이익 상실, 데이터 손실 등)에 대해 책임을 지지 않습니다. 다만 운영자의 고의 또는 중대한 과실로 인한 손해는 그러하지 않습니다.</li>
+      </ul>
+
+      <h2>제8조 (정보의 인용)</h2>
+      <p>운영자는 언론·블로그·개발자 등이 출처(OpenCard Status)를 밝히고 서비스 정보를 인용하는 것을 허용합니다. 다만 자동 수집은 과도한 부하를 주지 않는 범위에서 해야 합니다.</p>
+
+      <h2>제9조 (준거법 및 관할)</h2>
+      <p>이 약관은 대한민국 법률에 따라 해석되며, 서비스 이용과 관련된 분쟁은 대한민국 법원을 관할 법원으로 합니다.</p>
+
+      <h2>제10조 (문의)</h2>
+      <p>서비스에 관한 문의는 <a href="mailto:cloud@opencard.uk">cloud@opencard.uk</a>로 보내 주세요.</p>
+
+      <p class="legal-meta" style="margin-top:22px">부칙 · 이 약관은 2026년 12월 22일부터 시행합니다.</p>
+    </div>
+  </div>
+
+  <div data-lang-block="en" class="hidden">
+    <div class="legal-box">
+      <h1>OpenCard Status Terms of Service</h1>
+      <p class="legal-meta">Effective: December 22, 2026 · Service: https://status.opencard.uk</p>
+
+      <h2>1. Purpose</h2>
+      <p>These Terms govern the use of OpenCard Status (https://status.opencard.uk, the "Service") provided by OpenCard (the "Operator"), including the terms of use, the rights and obligations of the Operator and users, and liability.</p>
+
+      <h2>2. The Service</h2>
+      <ul>
+        <li>The Service publishes the real-time operational status of OpenCard web services and APIs, 90-day uptime and response times, incident history, and scheduled maintenance, based on automated health checks.</li>
+        <li>The Service runs on external infrastructure (Cloudflare Workers and KV) independent of the OpenCard home server. OpenNavi is excluded from monitoring.</li>
+        <li>Users may register an email address to receive incident, recovery and maintenance alerts.</li>
+      </ul>
+
+      <h2>3. Nature and limits of the information</h2>
+      <ul>
+        <li>Status, uptime and response time shown by the Service are automated probe results provided for reference only and may differ from actual service conditions depending on time, region and network.</li>
+        <li>The Service does not warrant any level of availability or latency. The terms of each individual service (OpenCard Web Cloud, OpenCard One, etc.) prevail for that service.</li>
+        <li>Brief failures between checks (currently about every 5 minutes) may not be shown or may be reflected with delay.</li>
+      </ul>
+
+      <h2>4. Email alerts</h2>
+      <ul>
+        <li>A subscription is completed only after you enter an email address and press the link in the confirmation email.</li>
+        <li>You may unsubscribe at any time from the link in the footer of every email; your address is deleted upon unsubscription.</li>
+        <li>Emails may be delayed, missed or duplicated, and delivery may fail due to the email provider. The Operator is not liable for such failures.</li>
+        <li>You must not register another person's email address without permission.</li>
+      </ul>
+
+      <h2>5. Prohibited conduct</h2>
+      <p>Users must not:</p>
+      <ul>
+        <li>send excessive automated requests to the Service or its API that interfere with operation;</li>
+        <li>interfere with the Service or spread false information about it;</li>
+        <li>violate applicable law or public order.</li>
+      </ul>
+
+      <h2>6. Changes and suspension</h2>
+      <ul>
+        <li>The Operator may change, suspend or discontinue the Service and will announce material changes on the Service.</li>
+        <li>Scheduled maintenance may be changed or cancelled depending on circumstances.</li>
+      </ul>
+
+      <h2>7. Disclaimer</h2>
+      <ul>
+        <li>The Operator is not liable for interruption or missing information caused by force majeure, power or network failures, failures of external providers (Cloudflare, Resend, etc.) or user fault.</li>
+        <li>The Operator is not liable for indirect or consequential damages (lost profits, lost data, etc.) arising from use of or inability to use the Service, except where caused by the Operator's willful misconduct or gross negligence.</li>
+      </ul>
+
+      <h2>8. Attribution</h2>
+      <p>Media, blogs and developers may quote information from the Service with attribution to OpenCard Status, provided automated collection does not place an unreasonable load on the Service.</p>
+
+      <h2>9. Governing law</h2>
+      <p>These Terms are governed by the laws of the Republic of Korea, and the courts of the Republic of Korea have jurisdiction over disputes relating to the Service.</p>
+
+      <h2>10. Contact</h2>
+      <p>Questions about the Service: <a href="mailto:cloud@opencard.uk">cloud@opencard.uk</a>.</p>
+
+      <p class="legal-meta" style="margin-top:22px">Addendum · These Terms take effect on December 22, 2026.</p>
+    </div>
+  </div>
+</div>
+
+<script src="/legal.js"></script>
+</body>
+</html>

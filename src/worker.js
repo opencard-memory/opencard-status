@@ -1,0 +1,1272 @@
+/*
+ * OpenCard Status — status.opencard.uk
+ * Cloudflare Workers + Workers KV + Cron Trigger.
+ *
+ * Runs completely outside the opencard home server: even if opencard.duckdns.org
+ * is down, this Worker keeps checking every OpenCard service, records 90 days of
+ * uptime / response time, publishes incidents & scheduled maintenance, and emails
+ * subscribers through Resend when a service changes state.
+ *
+ * Build step (scripts/build.py) injects the static files into `ASSETS` below.
+ */
+
+/*__ASSETS__*/
+
+const SITE_URL = "https://status.opencard.uk";
+const EMAIL_FROM = "OpenCard Status <status@opencard.uk>";
+const KST_OFFSET = 9 * 3600 * 1000;
+const HISTORY_DAYS = 90;
+const CHECK_TIMEOUT_MS = 10000;
+const SLOW_MS = 2500;
+const MAX_SUBSCRIBERS = 25;
+const MAX_ALERT_SENDS_PER_RUN = 22;
+const STATE_KEY = "state:v1";
+const DAY_MS = 86400000;
+
+const CATEGORIES = [
+  { id: "core", name: "핵심 서비스", nameEn: "Core" },
+  { id: "cloud", name: "클라우드·계정", nameEn: "Cloud & Account" },
+  { id: "ai", name: "AI", nameEn: "AI" },
+  { id: "metro", name: "서울 지하철", nameEn: "Seoul Metro" },
+  { id: "news", name: "뉴스·미디어", nameEn: "News & Media" },
+  { id: "tool", name: "도구", nameEn: "Tools" },
+];
+
+/*
+ * Monitored services (OpenNavi is intentionally excluded).
+ * - `checkUrl` defaults to `url`.
+ * - `expectStatus` defaults to 200 (number or array).
+ * - `expectBody` must appear (case-insensitive) in the first 64 KB of the response.
+ */
+const SERVICES = [
+  {
+    id: "www", name: "OpenCard 홈페이지", nameEn: "OpenCard Homepage",
+    desc: "OpenCard 전체 서비스 안내와 공지", descEn: "OpenCard service directory and announcements",
+    category: "core", url: "https://www.opencard.uk",
+  },
+  {
+    id: "api", name: "OpenCard API", nameEn: "OpenCard API",
+    desc: "OpenCard API 게이트웨이", descEn: "OpenCard API gateway",
+    category: "core", url: "https://cloud.opencard.uk/opencard/api",
+    checkUrl: "https://koreabrawl.duckdns.org:1082/api/health", expectBody: '"ok":true',
+  },
+  {
+    id: "cloud", name: "OpenCard Web Cloud", nameEn: "OpenCard Web Cloud",
+    desc: "무료 Alpine 컨테이너 클라우드 콘솔", descEn: "Free Alpine container cloud console",
+    category: "cloud", url: "https://cloud.opencard.uk",
+  },
+  {
+    id: "account", name: "OpenCard One", nameEn: "OpenCard One",
+    desc: "OpenCard 통합 계정·로그인", descEn: "OpenCard unified account and sign-in",
+    category: "cloud", url: "https://account.opencard.uk",
+    checkUrl: "https://account.opencard.uk/api/health", expectBody: '"ok":true',
+  },
+  {
+    id: "chat", name: "AI Chat", nameEn: "AI Chat",
+    desc: "AI와 바로 대화하는 채팅 서비스", descEn: "Chat with AI right away",
+    category: "ai", url: "https://chat.opencard.uk",
+  },
+  {
+    id: "aiapihost", name: "AI API Chat", nameEn: "AI API Chat",
+    desc: "내 API로 연결해 AI와 대화", descEn: "Chat with AI through your own API",
+    category: "ai", url: "https://aiapihost.opencard.uk",
+  },
+  {
+    id: "codemaker", name: "Codemaker", nameEn: "Codemaker",
+    desc: "AI 코드 생성 서비스", descEn: "AI code generation service",
+    category: "ai", url: "https://codemaker.opencard.uk",
+  },
+  {
+    id: "aitalk", name: "AI 무한 토론장", nameEn: "AI Endless Debate",
+    desc: "두 AI가 주제를 두고 끝없이 토론", descEn: "Two AIs debate a topic endlessly",
+    category: "ai", url: "https://aidualtalk.pages.dev",
+  },
+  {
+    id: "aigemini", name: "Gemini AI 테스트", nameEn: "Gemini AI Test",
+    desc: "Gemini AI 테스트 페이지", descEn: "Gemini AI test page",
+    category: "ai", url: "https://ai.joygonews.uk",
+  },
+  {
+    id: "seoulmetrovoice", name: "Seoul Metro TTS", nameEn: "Seoul Metro TTS",
+    desc: "서울 지하철 안내 음성 생성", descEn: "Seoul Metro announcement voice synthesis",
+    category: "metro", url: "https://seoulmetrovoice.opencard.uk",
+  },
+  {
+    id: "seoulmetroscreen", name: "Seoul Metro Screen", nameEn: "Seoul Metro Screen",
+    desc: "서울 지하철 안내 화면", descEn: "Seoul Metro announcement screen",
+    category: "metro", url: "https://seoulmetroscreen.opencard.uk",
+  },
+  {
+    id: "joygonews2", name: "조이고뉴스 2", nameEn: "Joygo News 2",
+    desc: "뉴스·제보·날씨·게시판 뉴스 사이트", descEn: "News, reports, weather and community board",
+    category: "news", url: "https://www.joygonews.uk",
+  },
+  {
+    id: "joygonewsm", name: "조이고뉴스 2 모바일", nameEn: "Joygo News 2 Mobile",
+    desc: "조이고뉴스 2 모바일 웹", descEn: "Joygo News 2 mobile web",
+    category: "news", url: "https://m.joygonews.uk",
+  },
+  {
+    id: "jegatv", name: "JEGA TV", nameEn: "JEGA TV",
+    desc: "실시간 TV·뉴스 스트리밍", descEn: "Live TV and news streaming",
+    category: "news", url: "https://jegatv.joygonews.uk",
+  },
+  {
+    id: "message", name: "Message", nameEn: "Message",
+    desc: "메시지를 주고받는 메신저", descEn: "Send and receive messages",
+    category: "tool", url: "https://message.opencard.uk",
+  },
+  {
+    id: "pdfeditor", name: "PDF Text Editor", nameEn: "PDF Text Editor",
+    desc: "PDF 속 텍스트 편집 도구", descEn: "Edit text inside PDF files",
+    category: "tool", url: "https://pdf.opencard.uk",
+  },
+  {
+    id: "seoultetris", name: "로컬 테트리스", nameEn: "Local Tetris",
+    desc: "친구와 함께하는 로컬 멀티 테트리스", descEn: "Local multiplayer Tetris with friends",
+    category: "tool", url: "https://seoultetris.pages.dev",
+  },
+  {
+    id: "keepfree", name: "OPEN ANDROID 모니터", nameEn: "OPEN ANDROID Monitor",
+    desc: "안드로이드 개방성 캠페인 페이지", descEn: "Android openness campaign page",
+    category: "tool", url: "https://keepfree.opencard.uk",
+  },
+];
+
+const SERVICE_BY_ID = Object.fromEntries(SERVICES.map((s) => [s.id, s]));
+
+const ASSET_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".txt": "text/plain; charset=utf-8",
+  ".xml": "application/xml; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".png": "image/png",
+};
+
+/* ------------------------------------------------------------------ */
+/* Small helpers                                                       */
+/* ------------------------------------------------------------------ */
+
+function json(data, status = 200, extra = {}) {
+  const headers = {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "Access-Control-Allow-Origin": "*",
+    ...extra,
+  };
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function html(body, status = 200) {
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-cache",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+function rid(prefix) {
+  const rnd = crypto.getRandomValues(new Uint8Array(6));
+  const hex = Array.from(rnd, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${prefix}_${hex}`;
+}
+
+function randomToken(bytes = 16) {
+  const rnd = crypto.getRandomValues(new Uint8Array(bytes));
+  return Array.from(rnd, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function kstDate(ts = Date.now()) {
+  return new Date(ts + KST_OFFSET).toISOString().slice(0, 10);
+}
+
+function lastNDays(n, now = Date.now()) {
+  const out = [];
+  for (let i = n - 1; i >= 0; i--) out.push(kstDate(now - i * DAY_MS));
+  return out;
+}
+
+function pad2(n) {
+  return String(n).padStart(2, "0");
+}
+
+function fmtKst(iso, en = false) {
+  const ms = typeof iso === "number" ? iso : Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const k = new Date(ms + KST_OFFSET);
+  const y = k.getUTCFullYear();
+  const mo = k.getUTCMonth() + 1;
+  const d = k.getUTCDate();
+  const hh = pad2(k.getUTCHours());
+  const mm = pad2(k.getUTCMinutes());
+  if (en) {
+    const mons = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    return `${mons[mo - 1]} ${d}, ${y} ${hh}:${mm} KST`;
+  }
+  return `${y}. ${mo}. ${d}. ${hh}:${mm} KST`;
+}
+
+function esc(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  })[c]);
+}
+
+function normalizeEmail(s) {
+  const e = String(s == null ? "" : s).trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) && e.length <= 254 ? e : null;
+}
+
+/* ------------------------------------------------------------------ */
+/* State                                                               */
+/* ------------------------------------------------------------------ */
+
+function defaultState() {
+  return {
+    v: 1,
+    createdAt: new Date().toISOString(),
+    updatedAt: null,
+    checkCount: 0,
+    services: {}, // id -> { status, httpStatus, responseMs, error, checkedAt }
+    history: {}, // id -> { "YYYY-MM-DD": { t, ok, deg, down, sumMs, minMs, maxMs } }
+    track: {}, // id -> { bad, good } consecutive check streaks
+    incidents: [],
+    maintenances: [
+      {
+        id: "mnt_20261224_25",
+        title: "DB·클라우드·OAuth 서비스 정기점검",
+        titleEn: "Scheduled maintenance for DB, Cloud, and OAuth",
+        description:
+          "12/24(목) 밤 ~ 12/25(금) 낮까지 DB, 클라우드, OAuth 등 서비스 점검이 예정되어 있어 서비스가 일시 중단되거나 불안정할 수 있습니다.",
+        descriptionEn:
+          "Scheduled maintenance for DB, Cloud, and OAuth will take place from the night of Dec 24 through the afternoon of Dec 25 (KST). Services may be temporarily unavailable or unstable.",
+        startAt: "2026-12-24T13:00:00.000Z", // 2026-12-24 22:00 KST
+        endAt: "2026-12-25T09:00:00.000Z", // 2026-12-25 18:00 KST
+        status: "scheduled",
+        services: ["all"],
+        createdAt: "2026-12-22T11:35:00.000Z",
+        createdBy: "seed",
+      },
+    ],
+  };
+}
+
+async function getState(env) {
+  const raw = await env.STATUS_KV.get(STATE_KEY, "json");
+  if (!raw || typeof raw !== "object") return defaultState();
+  const base = defaultState();
+  return {
+    ...base,
+    ...raw,
+    services: raw.services || {},
+    history: raw.history || {},
+    track: raw.track || {},
+    incidents: Array.isArray(raw.incidents) ? raw.incidents : [],
+    maintenances: Array.isArray(raw.maintenances) ? raw.maintenances : base.maintenances,
+  };
+}
+
+async function putState(env, state) {
+  await env.STATUS_KV.put(STATE_KEY, JSON.stringify(state));
+}
+
+function maintPhase(m, now = Date.now()) {
+  if (m.status === "cancelled") return "cancelled";
+  if (m.status === "completed") return "completed";
+  const s = Date.parse(m.startAt);
+  const e = Date.parse(m.endAt);
+  if (!Number.isFinite(s) || !Number.isFinite(e)) return "scheduled";
+  if (now < s) return "scheduled";
+  if (now < e) return "in_progress";
+  return "completed";
+}
+
+function maintAffects(m, svcId) {
+  if (!Array.isArray(m.services) || m.services.includes("all")) return true;
+  return m.services.includes(svcId);
+}
+
+function activeMaintenanceFor(state, svcId, now = Date.now()) {
+  return state.maintenances.find((m) => maintPhase(m, now) === "in_progress" && maintAffects(m, svcId)) || null;
+}
+
+/* ------------------------------------------------------------------ */
+/* Health checks                                                       */
+/* ------------------------------------------------------------------ */
+
+async function checkOne(svc) {
+  const t0 = Date.now();
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), CHECK_TIMEOUT_MS);
+  try {
+    const res = await fetch(svc.checkUrl || svc.url, {
+      method: "GET",
+      redirect: "follow",
+      signal: ctrl.signal,
+      headers: {
+        "User-Agent": "OpenCardStatusBot/1.0 (+https://status.opencard.uk)",
+        "Accept": "text/html,application/json;q=0.9,*/*;q=0.8",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+      },
+    });
+    const responseMs = Math.max(0, Date.now() - t0);
+    const httpStatus = res.status;
+    const expect = svc.expectStatus === undefined ? 200 : svc.expectStatus;
+    const okStatus = Array.isArray(expect) ? expect.includes(httpStatus) : httpStatus === expect;
+    let status = "operational";
+    let error = null;
+    if (!okStatus) {
+      status = httpStatus >= 500 ? "outage" : "degraded";
+      error = `HTTP ${httpStatus}`;
+    } else if (svc.expectBody) {
+      const text = (await res.text()).slice(0, 65536).toLowerCase();
+      if (!text.includes(String(svc.expectBody).toLowerCase())) {
+        status = "degraded";
+        error = "Unexpected response body";
+      }
+    }
+    if (status === "operational" && responseMs > SLOW_MS) {
+      status = "degraded";
+      error = `Slow response (${responseMs}ms)`;
+    }
+    try { if (res.body && !res.bodyUsed) await res.body.cancel(); } catch (e) { /* ignore */ }
+    return { status, httpStatus, responseMs, error, checkedAt: new Date().toISOString() };
+  } catch (e) {
+    return {
+      status: "outage",
+      httpStatus: 0,
+      responseMs: Math.max(0, Date.now() - t0),
+      error: (e && e.message ? String(e.message) : "network error").slice(0, 140),
+      checkedAt: new Date().toISOString(),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function buildAutoIncident(svc, res, nowIso) {
+  const outage = res.status === "outage";
+  return {
+    id: rid("inc"),
+    auto: true,
+    serviceId: svc.id,
+    serviceIds: [svc.id],
+    title: `${svc.name} ${outage ? "서비스 중단" : "응답 지연"} 감지`,
+    titleEn: `${svc.nameEn} ${outage ? "service outage" : "degraded performance"} detected`,
+    severity: outage ? "major" : "minor",
+    status: "investigating",
+    startedAt: nowIso,
+    resolvedAt: null,
+    updates: [
+      {
+        at: nowIso,
+        message: outage
+          ? `자동 상태 점검에서 서비스에 연결하지 못했거나 오류(${res.error || "HTTP " + res.httpStatus})가 감지되었습니다. 복구를 확인하고 있습니다.`
+          : `자동 상태 점검에서 평소보다 느린 응답 또는 예상과 다른 응답(${res.error || res.responseMs + "ms"})이 감지되었습니다.`,
+        messageEn: outage
+          ? `Automated monitoring could not reach the service or received an error (${res.error || "HTTP " + res.httpStatus}). We are checking for recovery.`
+          : `Automated monitoring detected a slow or unexpected response (${res.error || res.responseMs + "ms"}).`,
+      },
+    ],
+  };
+}
+
+/**
+ * Run all health checks, record history, detect state changes and (optionally) email subscribers.
+ * Consecutive bad checks (2 in a row, ~10 min) are required before an automatic incident is opened
+ * or resolved, so a single flaky probe does not spam subscribers.
+ */
+async function runChecks(env, opts = {}) {
+  const state = await getState(env);
+  const now = Date.now();
+  const nowIso = new Date(now).toISOString();
+  const dateKey = kstDate(now);
+  const cutoff = kstDate(now - (HISTORY_DAYS + 5) * DAY_MS);
+
+  const results = await Promise.all(
+    SERVICES.map(async (svc) => ({ svc, res: await checkOne(svc) }))
+  );
+
+  const events = [];
+  let allowed = 0;
+  for (const { svc, res } of results) {
+    const prev = state.services[svc.id] || { status: "unknown" };
+
+    // --- daily history bucket (KST date) ---
+    const hist = state.history[svc.id] || (state.history[svc.id] = {});
+    const dh = hist[dateKey] || (hist[dateKey] = { t: 0, ok: 0, deg: 0, down: 0, sumMs: 0, minMs: null, maxMs: null });
+    dh.t += 1;
+    if (res.status === "operational") dh.ok += 1;
+    else if (res.status === "degraded") dh.deg += 1;
+    else dh.down += 1;
+    dh.sumMs += res.responseMs;
+    dh.minMs = dh.minMs == null ? res.responseMs : Math.min(dh.minMs, res.responseMs);
+    dh.maxMs = dh.maxMs == null ? res.responseMs : Math.max(dh.maxMs, res.responseMs);
+    for (const k of Object.keys(hist)) if (k < cutoff) delete hist[k];
+
+    state.services[svc.id] = res;
+
+    // --- streak tracking ---
+    const tr = state.track[svc.id] || (state.track[svc.id] = { bad: 0, good: 0 });
+    const isBad = res.status === "outage" || res.status === "degraded";
+    if (isBad) { tr.bad += 1; tr.good = 0; } else { tr.good += 1; tr.bad = 0; }
+
+    const underMaint = !!activeMaintenanceFor(state, svc.id, now);
+    const openAuto = state.incidents.find(
+      (i) => i.auto === true && i.serviceId === svc.id && i.status !== "resolved" && i.status !== "completed"
+    );
+
+    // First ever check for a service never opens an incident.
+    if (isBad && prev.status !== "unknown" && !underMaint) {
+      if (!openAuto && tr.bad >= 2) {
+        const inc = buildAutoIncident(svc, res, nowIso);
+        state.incidents.unshift(inc);
+        events.push({ type: "incident_open", incident: inc, svc });
+      } else if (openAuto && res.status === "outage" && openAuto.severity !== "major" && prev.status === "degraded") {
+        openAuto.severity = "major";
+        openAuto.status = "investigating";
+        openAuto.updates.push({
+          at: nowIso,
+          message: "장애 수준이 서비스 중단으로 확대되었습니다.",
+          messageEn: "The incident has escalated to a full outage.",
+        });
+      }
+    }
+
+    if (!isBad && openAuto && tr.good >= 2) {
+      openAuto.status = "resolved";
+      openAuto.resolvedAt = nowIso;
+      openAuto.updates.push({
+        at: nowIso,
+        message: "서비스가 정상적으로 복구되어 정상 응답을 확인했습니다.",
+        messageEn: "The service has recovered and is responding normally.",
+      });
+      events.push({ type: "incident_resolved", incident: openAuto, svc });
+    }
+  }
+
+  // Prune very old resolved incidents (keep ~180 days).
+  const incCutoff = now - 180 * DAY_MS;
+  state.incidents = state.incidents.filter((i) => {
+    const t = Date.parse(i.resolvedAt || i.startedAt || 0);
+    return !Number.isFinite(t) || t >= incCutoff || (i.status !== "resolved" && i.status !== "completed");
+  });
+
+  state.updatedAt = nowIso;
+  state.checkCount = (state.checkCount || 0) + 1;
+  state.lastTrigger = opts.trigger || "cron";
+  await putState(env, state);
+
+  let notified = null;
+  if (opts.notify !== false && events.length) {
+    try {
+      notified = await notifyEvents(env, events);
+    } catch (e) {
+      notified = { error: String(e && e.message ? e.message : e) };
+    }
+  }
+
+  for (const { res } of results) if (res.status === "operational" || res.status === "degraded") allowed += 1;
+
+  return {
+    checked: results.length,
+    healthy: allowed,
+    events: events.map((e) => ({ type: e.type, id: e.incident.id, service: e.svc.id })),
+    notified,
+    at: nowIso,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Public status payload                                               */
+/* ------------------------------------------------------------------ */
+
+function buildPublicStatus(state, now = Date.now()) {
+  const days = lastNDays(HISTORY_DAYS, now);
+  const today = kstDate(now);
+
+  const matchPhase = (m) => maintPhase(m, now);
+  const maints = (state.maintenances || [])
+    .filter((m) => {
+      const ph = matchPhase(m);
+      if (m.status === "cancelled") return false;
+      if (ph === "scheduled" || ph === "in_progress") return true;
+      return Date.parse(m.endAt) >= now - 30 * DAY_MS; // recent completed
+    })
+    .map((m) => ({ ...m, phase: matchPhase(m) }))
+    .sort((a, b) => Date.parse(a.startAt) - Date.parse(b.startAt));
+  const activeMaints = maints.filter((m) => m.phase === "in_progress");
+
+  let totalChecks = 0;
+  let totalUp = 0;
+  let totalMs = 0;
+  let curMsSum = 0;
+  let curMsCount = 0;
+
+  const services = SERVICES.map((svc) => {
+    const cur = state.services[svc.id] || {};
+    const hist = state.history[svc.id] || {};
+    let tot = 0;
+    let ok = 0;
+    let sumMs = 0;
+    const dayList = [];
+    for (const d of days) {
+      const h = hist[d];
+      if (h && h.t > 0) {
+        const up = h.t - h.down;
+        tot += h.t;
+        ok += up;
+        sumMs += h.sumMs;
+        dayList.push({
+          d,
+          t: h.t,
+          u: Math.round((up / h.t) * 1000) / 10,
+          ok: h.ok,
+          deg: h.deg,
+          down: h.down,
+          ms: Math.round(h.sumMs / h.t),
+          minMs: h.minMs,
+          maxMs: h.maxMs,
+        });
+      } else {
+        dayList.push({ d, t: 0, u: null, ok: 0, deg: 0, down: 0, ms: null, minMs: null, maxMs: null });
+      }
+    }
+    totalChecks += tot;
+    totalUp += ok;
+    totalMs += sumMs;
+
+    let status = cur.status || "unknown";
+    const inMaint = activeMaints.some((m) => maintAffects(m, svc.id));
+    if (inMaint) status = "maintenance";
+    if ((status === "operational" || status === "degraded") && typeof cur.responseMs === "number") {
+      curMsSum += cur.responseMs;
+      curMsCount += 1;
+    }
+
+    return {
+      id: svc.id,
+      name: svc.name,
+      nameEn: svc.nameEn,
+      desc: svc.desc,
+      descEn: svc.descEn,
+      category: svc.category,
+      url: svc.url,
+      status,
+      rawStatus: cur.status || "unknown",
+      httpStatus: cur.httpStatus == null ? null : cur.httpStatus,
+      responseMs: typeof cur.responseMs === "number" ? cur.responseMs : null,
+      error: cur.error || null,
+      checkedAt: cur.checkedAt || null,
+      uptime90: tot > 0 ? Math.round((ok / tot) * 10000) / 100 : null,
+      avgMs90: tot > 0 ? Math.round(sumMs / tot) : null,
+      checks90: tot,
+      days: dayList,
+    };
+  });
+
+  const incidents = (state.incidents || [])
+    .slice()
+    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
+  const activeIncidents = incidents.filter((i) => i.status !== "resolved" && i.status !== "completed");
+  const pastIncidents = incidents
+    .filter((i) => i.status === "resolved" || i.status === "completed")
+    .slice(0, 40);
+
+  const outageCount = services.filter((s) => s.status === "outage").length;
+  const degradedCount = services.filter((s) => s.status === "degraded").length;
+  const maintCount = services.filter((s) => s.status === "maintenance").length;
+
+  let overall = "operational";
+  if (outageCount > 0) overall = "outage";
+  else if (degradedCount > 0) overall = "degraded";
+  else if (maintCount > 0) overall = "maintenance";
+  // An unresolved manual incident (not yet reflected in probe results) still colours the overall banner.
+  if (activeIncidents.length > 0 && (overall === "operational" || overall === "maintenance")) {
+    overall = activeIncidents.some((i) => i.severity === "major" || i.severity === "critical") ? "outage" : "degraded";
+  }
+
+  return {
+    ok: true,
+    site: SITE_URL,
+    generatedAt: new Date(now).toISOString(),
+    updatedAt: state.updatedAt || null,
+    overall,
+    counts: {
+      total: services.length,
+      operational: services.filter((s) => s.status === "operational").length,
+      degraded: degradedCount,
+      outage: outageCount,
+      maintenance: maintCount,
+    },
+    stats: {
+      uptime90: totalChecks > 0 ? Math.round((totalUp / totalChecks) * 10000) / 100 : null,
+      avgResponseMs90: totalChecks > 0 ? Math.round(totalMs / totalChecks) : null,
+      currentAvgMs: curMsCount > 0 ? Math.round(curMsSum / curMsCount) : null,
+      serviceCount: services.length,
+      todayChecks: services.reduce((a, s) => {
+        const d = s.days[s.days.length - 1];
+        return a + (d && d.d === today ? d.t : 0);
+      }, 0),
+    },
+    categories: CATEGORIES,
+    services,
+    incidents: activeIncidents,
+    incidentHistory: pastIncidents,
+    maintenances: maints,
+    activeMaintenances: activeMaints,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Email (Resend)                                                      */
+/* ------------------------------------------------------------------ */
+
+async function sendMail(env, { to, subject, html: bodyHtml, text, headers }) {
+  const key = env.RESEND_API_KEY;
+  if (!key) return { ok: false, error: "RESEND_API_KEY not configured" };
+  try {
+    const res = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${key}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: EMAIL_FROM,
+        to: [to],
+        subject,
+        html: bodyHtml,
+        text,
+        ...(headers ? { headers } : {}),
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, id: data && data.id ? data.id : null, error: res.ok ? null : (data && data.message) || `HTTP ${res.status}` };
+  } catch (e) {
+    return { ok: false, error: String(e && e.message ? e.message : e) };
+  }
+}
+
+function emailShell(lang, { title, badge, badgeColor, bodyRows, intro, buttonText, buttonUrl, footNote }) {
+  const ko = lang !== "en";
+  const rows = (bodyRows || [])
+    .map(
+      ([k, v]) =>
+        `<tr><td style="padding:6px 0;color:#64748b;font-size:13px;white-space:nowrap;vertical-align:top">${esc(k)}</td>` +
+        `<td style="padding:6px 0 6px 16px;color:#0f172a;font-size:13px;font-weight:600">${esc(v)}</td></tr>`
+    )
+    .join("");
+  return `<!doctype html><html lang="${ko ? "ko" : "en"}"><body style="margin:0;background:#f1f5f9;padding:24px 12px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Apple SD Gothic Neo','Malgun Gothic',sans-serif">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e2e8f0">
+<tr><td style="background:#0b1220;padding:20px 24px">
+  <div style="color:#ffffff;font-size:17px;font-weight:800;letter-spacing:-0.2px">OpenCard <span style="color:#7fa2ff">Status</span></div>
+  <div style="color:#94a3b8;font-size:12px;margin-top:3px">status.opencard.uk</div>
+</td></tr>
+<tr><td style="padding:24px 24px 8px">
+  ${badge ? `<div style="display:inline-block;background:${badgeColor || "#e2e8f0"};color:#ffffff;font-size:12px;font-weight:700;padding:4px 10px;border-radius:999px;margin-bottom:12px">${esc(badge)}</div>` : ""}
+  <h1 style="margin:0 0 10px;font-size:20px;line-height:1.35;color:#0f172a">${esc(title)}</h1>
+  ${intro ? `<p style="margin:0 0 14px;font-size:14px;line-height:1.65;color:#334155">${intro}</p>` : ""}
+  ${rows ? `<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;margin:6px 0 16px">${rows}</table>` : ""}
+  ${buttonUrl ? `<div style="margin:18px 0 6px"><a href="${esc(buttonUrl)}" style="display:inline-block;background:#2f5bff;color:#ffffff;text-decoration:none;font-size:14px;font-weight:700;padding:11px 20px;border-radius:10px">${esc(buttonText || (ko ? "상태 페이지 보기" : "View status page"))}</a></div>` : ""}
+</td></tr>
+<tr><td style="padding:14px 24px 22px">
+  <p style="margin:0;color:#94a3b8;font-size:12px;line-height:1.6">${footNote || ""}</p>
+</td></tr>
+</table>
+<p style="max-width:580px;margin:14px auto 0;color:#94a3b8;font-size:11px;line-height:1.6;text-align:center">OpenCard Status · ${ko ? "이 메일은 status.opencard.uk 이메일 알림을 구독한 분께 발송됩니다." : "You are receiving this email because you subscribed to status.opencard.uk alerts."}</p>
+</body></html>`;
+}
+
+function unsubNote(lang, token) {
+  const ko = lang !== "en";
+  const url = `${SITE_URL}/api/unsubscribe?token=${encodeURIComponent(token)}`;
+  return ko
+    ? `수신을 원하지 않으시면 <a href="${esc(url)}" style="color:#64748b">여기</a>를 눌러 언제든 구독을 해지할 수 있습니다.`
+    : `You can <a href="${esc(url)}" style="color:#64748b">unsubscribe here</a> at any time.`;
+}
+
+function buildEventEmail(lang, ev, sub, state) {
+  const ko = lang !== "en";
+  const inc = ev.incident;
+  const svc = ev.svc || SERVICE_BY_ID[inc.serviceId] || null;
+  const svcName = svc ? (ko ? svc.name : svc.nameEn) : "";
+  const unsub = `${SITE_URL}/api/unsubscribe?token=${encodeURIComponent(sub.token)}`;
+  const sevLabel = (s) => (ko
+    ? ({ minor: "경미", major: "주요", critical: "심각" }[s] || "장애")
+    : ({ minor: "Minor", major: "Major", critical: "Critical" }[s] || "Incident"));
+
+  if (ev.type === "incident_open") {
+    const title = ko ? inc.title : inc.titleEn || inc.title;
+    const latest = inc.updates && inc.updates.length ? inc.updates[inc.updates.length - 1] : null;
+    const msg = latest ? (ko ? latest.message : latest.messageEn || latest.message) : "";
+    return {
+      subject: ko ? `[OpenCard Status] ${svcName} 서비스 장애 감지` : `[OpenCard Status] ${svc && svc.nameEn || "Service"} incident detected`,
+      html: emailShell(lang, {
+        badge: ko ? `${sevLabel(inc.severity)} 장애` : `${sevLabel(inc.severity)} incident`,
+        badgeColor: inc.severity === "critical" ? "#b91c1c" : inc.severity === "major" ? "#dc2626" : "#d97706",
+        title,
+        intro: esc(msg),
+        bodyRows: [
+          [ko ? "서비스" : "Service", svcName],
+          [ko ? "영향 서비스 수" : "Affected services", `${(inc.serviceIds || []).length}${(inc.serviceIds || []).includes("all") ? " (전체)" : ""}`],
+          [ko ? "발생 시각" : "Started", fmtKst(inc.startedAt, !ko)],
+          [ko ? "현재 상태" : "Status", ko ? "조사 중" : "Investigating"],
+        ],
+        buttonText: ko ? "상태 페이지에서 보기" : "View on status page",
+        buttonUrl: SITE_URL,
+        footNote: unsubNote(lang, sub.token),
+      }),
+      text: `${title}\n${msg}\n${ko ? "발생 시각" : "Started"}: ${fmtKst(inc.startedAt, !ko)}\n${SITE_URL}\n${ko ? "구독 해지" : "Unsubscribe"}: ${unsub}`,
+    };
+  }
+
+  if (ev.type === "incident_resolved") {
+    const title = ko ? `${svcName} 서비스가 복구되었습니다` : `${svc && svc.nameEn || "Service"} has recovered`;
+    return {
+      subject: ko ? `[OpenCard Status] ${svcName} 서비스 복구 완료` : `[OpenCard Status] ${svc && svc.nameEn || "Service"} recovered`,
+      html: emailShell(lang, {
+        badge: ko ? "복구 완료" : "Resolved",
+        badgeColor: "#16a34a",
+        title,
+        intro: ko
+          ? "장애가 해결되어 서비스가 정상적으로 동작하고 있습니다. 이용에 불편을 드려 죄송합니다."
+          : "The incident has been resolved and the service is operating normally. We are sorry for the inconvenience.",
+        bodyRows: [
+          [ko ? "서비스" : "Service", svcName],
+          [ko ? "발생 시각" : "Started", fmtKst(inc.startedAt, !ko)],
+          [ko ? "복구 시각" : "Resolved", fmtKst(inc.resolvedAt, !ko)],
+        ],
+        buttonText: ko ? "상태 페이지에서 보기" : "View on status page",
+        buttonUrl: SITE_URL,
+        footNote: unsubNote(lang, sub.token),
+      }),
+      text: `${title}\n${ko ? "복구 시각" : "Resolved"}: ${fmtKst(inc.resolvedAt, !ko)}\n${SITE_URL}\n${ko ? "구독 해지" : "Unsubscribe"}: ${unsub}`,
+    };
+  }
+
+  if (ev.type === "incident_update") {
+    const title = ko ? inc.title : inc.titleEn || inc.title;
+    const latest = ev.update || (inc.updates && inc.updates[inc.updates.length - 1]) || {};
+    const msg = ko ? latest.message : latest.messageEn || latest.message;
+    return {
+      subject: ko ? `[OpenCard Status] 장애 업데이트: ${title}` : `[OpenCard Status] Incident update: ${title}`,
+      html: emailShell(lang, {
+        badge: ko ? "장애 업데이트" : "Incident update",
+        badgeColor: "#2563eb",
+        title,
+        intro: esc(msg || ""),
+        bodyRows: [
+          [ko ? "서비스" : "Service", svcName || (ko ? "전체" : "All")],
+          [ko ? "현재 상태" : "Status", inc.status],
+          [ko ? "업데이트 시각" : "Updated", fmtKst(latest.at || new Date().toISOString(), !ko)],
+        ],
+        buttonText: ko ? "상태 페이지에서 보기" : "View on status page",
+        buttonUrl: SITE_URL,
+        footNote: unsubNote(lang, sub.token),
+      }),
+      text: `${title}\n${msg || ""}\n${SITE_URL}\n${ko ? "구독 해지" : "Unsubscribe"}: ${unsub}`,
+    };
+  }
+
+  if (ev.type === "maintenance_new") {
+    const m = ev.maintenance;
+    const title = ko ? m.title : m.titleEn || m.title;
+    const desc = ko ? m.description : m.descriptionEn || m.description;
+    return {
+      subject: ko ? `[OpenCard Status] 정기점검 예정: ${title}` : `[OpenCard Status] Scheduled maintenance: ${title}`,
+      html: emailShell(lang, {
+        badge: ko ? "정기점검 예정" : "Scheduled maintenance",
+        badgeColor: "#7c3aed",
+        title,
+        intro: esc(desc || ""),
+        bodyRows: [
+          [ko ? "시작" : "Starts", fmtKst(m.startAt, !ko)],
+          [ko ? "종료" : "Ends", fmtKst(m.endAt, !ko)],
+          [ko ? "영향 범위" : "Affected", (m.services || ["all"]).includes("all") ? (ko ? "전체 서비스" : "All services") : `${(m.services || []).length}`],
+        ],
+        buttonText: ko ? "점검 일정 보기" : "View maintenance schedule",
+        buttonUrl: SITE_URL,
+        footNote: unsubNote(lang, sub.token),
+      }),
+      text: `${title}\n${desc || ""}\n${fmtKst(m.startAt, !ko)} ~ ${fmtKst(m.endAt, !ko)}\n${SITE_URL}\n${ko ? "구독 해지" : "Unsubscribe"}: ${unsub}`,
+    };
+  }
+
+  return null;
+}
+
+async function listSubscribers(env) {
+  const out = [];
+  let cursor = undefined;
+  for (let guard = 0; guard < 20; guard++) {
+    const res = await env.STATUS_KV.list({ prefix: "sub:", cursor, limit: 1000 });
+    for (const k of res.keys) {
+      const rec = await env.STATUS_KV.get(k.name, "json");
+      if (rec && rec.email) out.push({ token: k.name.slice(4), ...rec });
+    }
+    if (res.list_complete || !res.cursor) break;
+    cursor = res.cursor;
+  }
+  return out;
+}
+
+async function notifyEvents(env, events) {
+  const subs = (await listSubscribers(env)).filter((s) => s.confirmed === true);
+  if (!subs.length) return { subscribers: 0, sent: 0, failed: 0, skipped: 0 };
+  let sent = 0;
+  let failed = 0;
+  let skipped = 0;
+  for (const ev of events) {
+    for (const sub of subs) {
+      // Workers Free allows 50 fetch() subrequests per invocation (18 go to health checks).
+      if (sent + failed >= MAX_ALERT_SENDS_PER_RUN) { skipped += 1; continue; }
+      const mail = buildEventEmail(sub.lang === "en" ? "en" : "ko", ev, sub);
+      if (!mail) continue;
+      const r = await sendMail(env, {
+        to: sub.email,
+        subject: mail.subject,
+        html: mail.html,
+        text: mail.text,
+        headers: {
+          "List-Unsubscribe": `<${SITE_URL}/api/unsubscribe?token=${encodeURIComponent(sub.token)}>`,
+          "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+        },
+      });
+      if (r.ok) sent += 1; else failed += 1;
+    }
+  }
+  return { subscribers: subs.length, sent, failed, skipped };
+}
+
+async function sendConfirmEmail(env, sub) {
+  const ko = sub.lang !== "en";
+  const link = `${SITE_URL}/api/confirm?token=${encodeURIComponent(sub.token)}`;
+  const unsub = `${SITE_URL}/api/unsubscribe?token=${encodeURIComponent(sub.token)}`;
+  const subject = ko ? "[OpenCard Status] 이메일 구독을 확인해 주세요" : "[OpenCard Status] Please confirm your email subscription";
+  const body = emailShell(sub.lang === "en" ? "en" : "ko", {
+    badge: ko ? "구독 확인" : "Confirm subscription",
+    badgeColor: "#2563eb",
+    title: ko ? "OpenCard 상태 알림 구독을 확인해 주세요" : "Confirm your OpenCard Status alerts",
+    intro: ko
+      ? "아래 버튼을 누르면 OpenCard 서비스에 장애가 발생하거나 복구될 때 이메일로 알려 드립니다."
+      : "Press the button below and we will email you when an OpenCard service has an incident or recovers.",
+    bodyRows: [[ko ? "구독 이메일" : "Email", sub.email]],
+    buttonText: ko ? "구독 확인하기" : "Confirm subscription",
+    buttonUrl: link,
+    footNote: unsubNote(sub.lang === "en" ? "en" : "ko", sub.token),
+  });
+  const text = ko
+    ? `${subject}\n${link}\n\n구독을 원하지 않으시면 무시하시거나 여기서 해지하세요: ${unsub}`
+    : `${subject}\n${link}\n\nIf you did not request this, ignore this email or unsubscribe: ${unsub}`;
+  return sendMail(env, {
+    to: sub.email,
+    subject,
+    html: body,
+    text,
+    headers: { "List-Unsubscribe": `<${unsub}>`, "List-Unsubscribe-Post": "List-Unsubscribe=One-Click" },
+  });
+}
+
+function simplePage(lang, title, message, ok = true) {
+  const ko = lang !== "en";
+  return `<!doctype html><html lang="${ko ? "ko" : "en"}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${esc(title)} · OpenCard Status</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#070b14;color:#e8eefc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,'Apple SD Gothic Neo','Malgun Gothic',sans-serif;padding:24px;box-sizing:border-box}
+.card{max-width:440px;width:100%;background:#0e1628;border:1px solid rgba(148,163,184,.18);border-radius:18px;padding:28px 24px;text-align:center}
+.icon{width:56px;height:56px;border-radius:50%;margin:0 auto 16px;display:flex;align-items:center;justify-content:center;font-size:26px;background:${ok ? "rgba(34,197,94,.14)" : "rgba(239,68,68,.14)"};color:${ok ? "#22c55e" : "#ef4444"}}
+h1{font-size:20px;margin:0 0 10px}p{color:#8ea0bf;font-size:14px;line-height:1.65;margin:0 0 18px}
+a.btn{display:inline-block;background:#2f5bff;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:11px 18px;border-radius:10px}</style></head>
+<body><div class="card"><div class="icon">${ok ? "✓" : "!"}</div><h1>${esc(title)}</h1><p>${esc(message)}</p><a class="btn" href="${SITE_URL}/">${ko ? "상태 페이지로 돌아가기" : "Back to status page"}</a></div></body></html>`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Request handlers                                                    */
+/* ------------------------------------------------------------------ */
+
+async function handleSubscribe(request, env) {
+  let body;
+  try { body = await request.json(); } catch (e) { return json({ ok: false, code: "invalid_body" }, 400); }
+  const email = normalizeEmail(body && body.email);
+  const lang = body && body.lang === "en" ? "en" : "ko";
+  if (!email) return json({ ok: false, code: "invalid_email" }, 400);
+
+  // Email -> token index gives strongly-consistent duplicate detection without listing KV.
+  const existingToken = await env.STATUS_KV.get("subemail:" + email, "text");
+  if (existingToken) {
+    const rec = await env.STATUS_KV.get("sub:" + existingToken, "json");
+    if (rec && rec.email) {
+      if (rec.confirmed) return json({ ok: true, code: "already_subscribed" });
+      const r = await sendConfirmEmail(env, { token: existingToken, ...rec });
+      return json({ ok: true, code: r.ok ? "confirmation_sent" : "mail_failed" });
+    }
+    await env.STATUS_KV.delete("subemail:" + email);
+  }
+  const subs = await listSubscribers(env);
+  if (subs.length >= MAX_SUBSCRIBERS) return json({ ok: false, code: "too_many" }, 429);
+
+  const token = randomToken(16);
+  const rec = { email, lang, createdAt: new Date().toISOString(), confirmed: false };
+  await env.STATUS_KV.put("sub:" + token, JSON.stringify(rec));
+  await env.STATUS_KV.put("subemail:" + email, token);
+  const r = await sendConfirmEmail(env, { token, ...rec });
+  if (!r.ok) {
+    await env.STATUS_KV.delete("sub:" + token);
+    await env.STATUS_KV.delete("subemail:" + email);
+    return json({ ok: false, code: "mail_failed", detail: r.error || null }, 502);
+  }
+  return json({ ok: true, code: "confirmation_sent" });
+}
+
+async function handleConfirm(url, env) {
+  const token = url.searchParams.get("token") || "";
+  if (!token || !/^[a-f0-9]{16,64}$/i.test(token)) {
+    return html(simplePage("ko", "유효하지 않은 링크", "구독 확인 링크가 올바르지 않습니다.", false), 400);
+  }
+  const rec = await env.STATUS_KV.get("sub:" + token, "json");
+  if (!rec || !rec.email) {
+    return html(simplePage("ko", "이미 처리되었거나 만료된 링크", "이미 구독이 취소되었거나 존재하지 않는 구독입니다.", false), 404);
+  }
+  const lang = rec.lang === "en" ? "en" : "ko";
+  if (!rec.confirmed) {
+    rec.confirmed = true;
+    rec.confirmedAt = new Date().toISOString();
+    await env.STATUS_KV.put("sub:" + token, JSON.stringify(rec));
+  }
+  const ko = lang !== "en";
+  return html(simplePage(
+    lang,
+    ko ? "구독이 확인되었습니다" : "Subscription confirmed",
+    ko
+      ? "이제 OpenCard 서비스에 장애가 발생하거나 복구될 때 이 이메일로 알려 드립니다. 언제든 메일 링크로 구독을 해지할 수 있습니다."
+      : "You will now receive an email when an OpenCard service has an incident or recovers. You can unsubscribe at any time from the link in the email."
+  ));
+}
+
+async function handleUnsubscribe(url, env) {
+  const token = url.searchParams.get("token") || "";
+  if (!token || !/^[a-f0-9]{16,64}$/i.test(token)) {
+    return html(simplePage("ko", "유효하지 않은 링크", "구독 해지 링크가 올바르지 않습니다.", false), 400);
+  }
+  const rec = await env.STATUS_KV.get("sub:" + token, "json");
+  const lang = rec && rec.lang === "en" ? "en" : "ko";
+  const ko = lang !== "en";
+  if (rec) {
+    await env.STATUS_KV.delete("sub:" + token);
+    if (rec.email) await env.STATUS_KV.delete("subemail:" + rec.email);
+  }
+  return html(simplePage(
+    lang,
+    rec ? (ko ? "구독이 해지되었습니다" : "Unsubscribed") : (ko ? "이미 해지되었습니다" : "Already unsubscribed"),
+    rec
+      ? (ko ? "OpenCard 상태 알림 구독이 해지되었습니다. 더 이상 장애 알림 메일을 보내지 않습니다." : "You have been unsubscribed from OpenCard Status alerts and will no longer receive incident emails.")
+      : (ko ? "이 구독은 이미 해지되었거나 존재하지 않습니다." : "This subscription was already removed or does not exist.")
+  ));
+}
+
+function isAdmin(request, env) {
+  const tok = env.STATUS_ADMIN_TOKEN || "";
+  if (!tok) return false;
+  const auth = request.headers.get("Authorization") || "";
+  const alt = request.headers.get("X-Admin-Token") || "";
+  const given = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7).trim() : alt.trim();
+  if (given.length !== tok.length) return false;
+  let diff = 0;
+  for (let i = 0; i < tok.length; i++) diff |= tok.charCodeAt(i) ^ given.charCodeAt(i);
+  return diff === 0;
+}
+
+async function handleAdmin(request, env, url) {
+  if (!isAdmin(request, env)) return json({ ok: false, error: "unauthorized" }, 401);
+  const path = url.pathname.replace(/^\/api\/admin\/?/, "");
+  const method = request.method.toUpperCase();
+
+  if (path === "state" && method === "GET") {
+    const state = await getState(env);
+    const subs = await listSubscribers(env);
+    const svcSummary = SERVICES.map((s) => {
+      const cur = state.services[s.id] || {};
+      return { id: s.id, name: s.name, nameEn: s.nameEn, category: s.category, status: cur.status || "unknown", httpStatus: cur.httpStatus == null ? null : cur.httpStatus, responseMs: cur.responseMs == null ? null : cur.responseMs, error: cur.error || null, checkedAt: cur.checkedAt || null };
+    });
+    return json({
+      ok: true,
+      updatedAt: state.updatedAt || null,
+      checkCount: state.checkCount || 0,
+      services: svcSummary,
+      incidents: state.incidents,
+      maintenances: state.maintenances.map((m) => ({ ...m, phase: maintPhase(m) })),
+      subscribers: { total: subs.length, confirmed: subs.filter((s) => s.confirmed).length },
+      resendConfigured: !!env.RESEND_API_KEY,
+    });
+  }
+
+  if (path === "check" && method === "POST") {
+    const r = await runChecks(env, { notify: false, trigger: "manual" });
+    return json({ ok: true, result: r });
+  }
+
+  if (path === "subscribers" && method === "GET") {
+    const subs = await listSubscribers(env);
+    return json({ ok: true, subscribers: subs.map((s) => ({ email: s.email, lang: s.lang, confirmed: !!s.confirmed, createdAt: s.createdAt, confirmedAt: s.confirmedAt || null })) });
+  }
+
+  if (path === "incidents" && method === "POST") {
+    let b; try { b = await request.json(); } catch (e) { return json({ ok: false, error: "invalid_body" }, 400); }
+    const title = String(b.title || "").trim();
+    const titleEn = String(b.titleEn || "").trim();
+    if (!title && !titleEn) return json({ ok: false, error: "title_required" }, 400);
+    const nowIso = new Date().toISOString();
+    const status = ["investigating", "identified", "monitoring", "resolved"].includes(b.status) ? b.status : "investigating";
+    const sev = ["minor", "major", "critical"].includes(b.severity) ? b.severity : "minor";
+    const serviceIds = Array.isArray(b.serviceIds) && b.serviceIds.length ? b.serviceIds.filter((id) => id === "all" || SERVICE_BY_ID[id]) : [];
+    const state = await getState(env);
+    const inc = {
+      id: rid("inc"),
+      auto: false,
+      title: title || titleEn,
+      titleEn: titleEn || title,
+      severity: sev,
+      status,
+      serviceIds: serviceIds.length ? serviceIds : ["all"],
+      startedAt: b.startedAt && Number.isFinite(Date.parse(b.startedAt)) ? new Date(b.startedAt).toISOString() : nowIso,
+      resolvedAt: status === "resolved" ? nowIso : null,
+      createdAt: nowIso,
+      updates: [],
+    };
+    if (b.message || b.messageEn) {
+      inc.updates.push({ at: nowIso, message: String(b.message || b.messageEn || ""), messageEn: String(b.messageEn || b.message || "") });
+    }
+    state.incidents.unshift(inc);
+    state.updatedAt = nowIso;
+    await putState(env, state);
+    let notified = null;
+    if (b.notify) {
+      const svc = SERVICE_BY_ID[serviceIds[0]];
+      notified = await notifyEvents(env, [{ type: "incident_open", incident: inc, svc }]);
+    }
+    return json({ ok: true, incident: inc, notified });
+  }
+
+  const incMatch = path.match(/^incidents\/([A-Za-z0-9_]+)(?:\/(update))?$/);
+  if (incMatch) {
+    const id = incMatch[1];
+    const isUpdate = !!incMatch[2];
+    const state = await getState(env);
+    const inc = state.incidents.find((i) => i.id === id);
+    if (!inc) return json({ ok: false, error: "not_found" }, 404);
+    const nowIso = new Date().toISOString();
+
+    if (method === "DELETE") {
+      state.incidents = state.incidents.filter((i) => i.id !== id);
+      state.updatedAt = nowIso;
+      await putState(env, state);
+      return json({ ok: true });
+    }
+
+    let b; try { b = await request.json(); } catch (e) { b = {}; }
+
+    if (method === "PATCH" && !isUpdate) {
+      if (typeof b.title === "string" && b.title.trim()) inc.title = b.title.trim();
+      if (typeof b.titleEn === "string" && b.titleEn.trim()) inc.titleEn = b.titleEn.trim();
+      if (["minor", "major", "critical"].includes(b.severity)) inc.severity = b.severity;
+      if (["investigating", "identified", "monitoring", "resolved"].includes(b.status)) {
+        inc.status = b.status;
+        if (b.status === "resolved" && !inc.resolvedAt) inc.resolvedAt = nowIso;
+      }
+      if (Array.isArray(b.serviceIds)) inc.serviceIds = b.serviceIds.filter((sid) => sid === "all" || SERVICE_BY_ID[sid]);
+      state.updatedAt = nowIso;
+      await putState(env, state);
+      return json({ ok: true, incident: inc });
+    }
+
+    if (method === "POST" && isUpdate) {
+      const message = String(b.message || "").trim();
+      const messageEn = String(b.messageEn || "").trim();
+      if (!message && !messageEn) return json({ ok: false, error: "message_required" }, 400);
+      const upd = { at: nowIso, message: message || messageEn, messageEn: messageEn || message };
+      inc.updates.push(upd);
+      if (["investigating", "identified", "monitoring", "resolved"].includes(b.status)) {
+        inc.status = b.status;
+        if (b.status === "resolved") inc.resolvedAt = nowIso;
+      }
+      state.updatedAt = nowIso;
+      await putState(env, state);
+      let notified = null;
+      if (b.notify) {
+        const svc = SERVICE_BY_ID[inc.serviceId] || SERVICE_BY_ID[(inc.serviceIds || [])[0]];
+        const type = inc.status === "resolved" ? "incident_resolved" : "incident_update";
+        notified = await notifyEvents(env, [{ type, incident: inc, svc, update: upd }]);
+      }
+      return json({ ok: true, incident: inc, notified });
+    }
+    return json({ ok: false, error: "method_not_allowed" }, 405);
+  }
+
+  if (path === "maintenances" && method === "POST") {
+    let b; try { b = await request.json(); } catch (e) { return json({ ok: false, error: "invalid_body" }, 400); }
+    const title = String(b.title || "").trim();
+    const titleEn = String(b.titleEn || "").trim();
+    if (!title && !titleEn) return json({ ok: false, error: "title_required" }, 400);
+    const start = Date.parse(b.startAt);
+    const end = Date.parse(b.endAt);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return json({ ok: false, error: "invalid_dates" }, 400);
+    const serviceIds = Array.isArray(b.services) && b.services.length ? b.services.filter((id) => id === "all" || SERVICE_BY_ID[id]) : ["all"];
+    const nowIso = new Date().toISOString();
+    const m = {
+      id: rid("mnt"),
+      title: title || titleEn,
+      titleEn: titleEn || title,
+      description: String(b.description || b.descriptionEn || ""),
+      descriptionEn: String(b.descriptionEn || b.description || ""),
+      startAt: new Date(start).toISOString(),
+      endAt: new Date(end).toISOString(),
+      status: "scheduled",
+      services: serviceIds.length ? serviceIds : ["all"],
+      createdAt: nowIso,
+      createdBy: "admin",
+    };
+    const state = await getState(env);
+    state.maintenances.push(m);
+    state.updatedAt = nowIso;
+    await putState(env, state);
+    let notified = null;
+    if (b.notify) notified = await notifyEvents(env, [{ type: "maintenance_new", maintenance: m }]);
+    return json({ ok: true, maintenance: m, notified });
+  }
+
+  const mntMatch = path.match(/^maintenances\/([A-Za-z0-9_-]+)$/);
+  if (mntMatch) {
+    const id = mntMatch[1];
+    const state = await getState(env);
+    const idx = state.maintenances.findIndex((m) => m.id === id);
+    if (idx < 0) return json({ ok: false, error: "not_found" }, 404);
+    const m = state.maintenances[idx];
+    const nowIso = new Date().toISOString();
+    if (method === "DELETE") {
+      state.maintenances.splice(idx, 1);
+      state.updatedAt = nowIso;
+      await putState(env, state);
+      return json({ ok: true });
+    }
+    if (method === "PATCH") {
+      let b; try { b = await request.json(); } catch (e) { b = {}; }
+      if (typeof b.title === "string" && b.title.trim()) m.title = b.title.trim();
+      if (typeof b.titleEn === "string" && b.titleEn.trim()) m.titleEn = b.titleEn.trim();
+      if (typeof b.description === "string") m.description = b.description;
+      if (typeof b.descriptionEn === "string") m.descriptionEn = b.descriptionEn;
+      if (Number.isFinite(Date.parse(b.startAt))) m.startAt = new Date(Date.parse(b.startAt)).toISOString();
+      if (Number.isFinite(Date.parse(b.endAt))) m.endAt = new Date(Date.parse(b.endAt)).toISOString();
+      if (["scheduled", "completed", "cancelled"].includes(b.status)) m.status = b.status;
+      if (Array.isArray(b.services)) m.services = b.services.filter((sid) => sid === "all" || SERVICE_BY_ID[sid]);
+      state.updatedAt = nowIso;
+      await putState(env, state);
+      return json({ ok: true, maintenance: m });
+    }
+    return json({ ok: false, error: "method_not_allowed" }, 405);
+  }
+
+  return json({ ok: false, error: "not_found" }, 404);
+}
+
+function serveAsset(pathname) {
+  let key = pathname === "/" ? "/index.html" : pathname;
+  if (key === "/terms") key = "/terms.html";
+  else if (key === "/privacy") key = "/privacy.html";
+  else if (key === "/admin") key = "/admin.html";
+  if (!ASSETS[key]) return null;
+  const ext = (key.match(/\.[a-z0-9]+$/i) || [""])[0].toLowerCase();
+  const type = ASSET_TYPES[ext] || "application/octet-stream";
+  const cache = ext === ".html" || ext === ".txt" || ext === ".xml" ? "no-cache" : "public, max-age=300";
+  return new Response(ASSETS[key], {
+    status: 200,
+    headers: {
+      "Content-Type": type,
+      "Cache-Control": cache,
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "X-Frame-Options": "DENY",
+      "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+      "Content-Security-Policy":
+        "default-src 'self'; script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; font-src 'self' data: https://cdn.jsdelivr.net; img-src 'self' data:; connect-src 'self' https://cloudflareinsights.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    },
+  });
+}
+
+async function handleFetch(request, env) {
+  const url = new URL(request.url);
+  const method = request.method.toUpperCase();
+  const path = url.pathname;
+
+  if (method === "OPTIONS" && path.startsWith("/api/")) {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Admin-Token",
+        "Access-Control-Max-Age": "86400",
+      },
+    });
+  }
+
+  if (path === "/api/health" && (method === "GET" || method === "HEAD")) {
+    return json({ ok: true, service: "opencard-status", time: new Date().toISOString() });
+  }
+
+  if (path === "/api/status" && (method === "GET" || method === "HEAD")) {
+    const state = await getState(env);
+    return json(buildPublicStatus(state));
+  }
+
+  if (path === "/api/subscribe" && method === "POST") return handleSubscribe(request, env);
+  if (path === "/api/confirm" && method === "GET") return handleConfirm(url, env);
+  if (path === "/api/unsubscribe" && (method === "GET" || method === "POST")) return handleUnsubscribe(url, env);
+
+  if (path.startsWith("/api/admin/") || path === "/api/admin") return handleAdmin(request, env, url);
+
+  if (path === "/api" || path.startsWith("/api/")) {
+    return json({ ok: false, error: "not_found" }, 404);
+  }
+
+  if (method !== "GET" && method !== "HEAD") {
+    return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+
+  const asset = serveAsset(path);
+  if (asset) return asset;
+
+  // 404 page
+  const notFound = ASSETS["/404.html"];
+  if (notFound) {
+    return new Response(notFound, {
+      status: 404,
+      headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff" },
+    });
+  }
+  return new Response("Not Found", { status: 404 });
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    try {
+      return await handleFetch(request, env);
+    } catch (e) {
+      return json({ ok: false, error: "internal_error", message: String(e && e.message ? e.message : e) }, 500);
+    }
+  },
+  async scheduled(event, env, ctx) {
+    const work = runChecks(env, { notify: true, trigger: "cron" }).catch((e) => {
+      console.error("runChecks failed", e);
+    });
+    if (ctx && ctx.waitUntil) ctx.waitUntil(work);
+    else await work;
+  },
+};

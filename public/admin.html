@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>OpenCard Status Admin</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%232f5bff'/%3E%3Cstop offset='1' stop-color='%237c5cff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Cpath d='M8 34h12l5-12 8 22 6-14 4 4h13' fill='none' stroke='%23fff' stroke-width='4.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a class="brand" href="/" aria-label="OpenCard Status">
+      <span class="brand-mark" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h4l2.5-6 5 12 2.5-6h6"/></svg>
+      </span>
+      <span class="brand-text">
+        <strong>OpenCard Status</strong>
+        <span class="brand-sub">Admin Console</span>
+      </span>
+    </a>
+    <nav class="topnav" aria-label="Main">
+      <a class="topnav-link" href="/">상태 페이지 ↗</a>
+    </nav>
+  </div>
+</header>
+
+<div class="admin-wrap">
+  <!-- Login -->
+  <section id="loginPanel" class="admin-panel">
+    <div class="card">
+      <h2>관리자 로그인</h2>
+      <p class="muted small" style="margin-top:-4px">OpenCard Status 관리자 토큰을 입력하세요. 토큰은 이 브라우저의 sessionStorage에만 보관됩니다.</p>
+      <form id="loginForm" class="admin-row" autocomplete="off">
+        <div class="field" style="flex:1 1 260px">
+          <label for="adminToken">관리자 토큰</label>
+          <input type="password" id="adminToken" name="token" placeholder="STATUS_ADMIN_TOKEN" autocomplete="off">
+        </div>
+        <button type="submit" class="btn primary" style="align-self:flex-end;height:40px">확인</button>
+      </form>
+      <p class="admin-msg" id="loginMsg"></p>
+    </div>
+  </section>
+
+  <!-- Dashboard -->
+  <div id="dash" class="hidden">
+    <section class="admin-panel">
+      <div class="card">
+        <div class="admin-row" style="justify-content:space-between;margin-top:0">
+          <div>
+            <h2 style="margin:0">운영 현황</h2>
+            <div class="muted small" id="metaLine">—</div>
+          </div>
+          <div class="admin-row" style="margin-top:0">
+            <button type="button" class="btn" id="runCheckBtn">지금 점검 실행</button>
+            <button type="button" class="btn" id="reloadBtn">새로고침</button>
+            <button type="button" class="btn" id="logoutBtn">로그아웃</button>
+          </div>
+        </div>
+        <div class="admin-msg" id="dashMsg"></div>
+        <div class="svc-chip-row" id="svcChips" style="margin-top:10px"></div>
+      </div>
+    </section>
+
+    <section class="admin-panel">
+      <div class="card">
+        <h2>새 장애 등록</h2>
+        <form id="incidentForm" class="form-grid" autocomplete="off">
+          <div class="field"><label for="incTitle">제목 (한국어) *</label><input type="text" id="incTitle" placeholder="예: OpenCard Web Cloud 접속 지연"></div>
+          <div class="field"><label for="incTitleEn">Title (English)</label><input type="text" id="incTitleEn" placeholder="e.g. OpenCard Web Cloud latency"></div>
+          <div class="field"><label for="incSeverity">심각도</label>
+            <select id="incSeverity">
+              <option value="minor">경미 (minor)</option>
+              <option value="major">주요 (major)</option>
+              <option value="critical">심각 (critical)</option>
+            </select>
+          </div>
+          <div class="field"><label for="incStatus">상태</label>
+            <select id="incStatus">
+              <option value="investigating">조사 중 (investigating)</option>
+              <option value="identified">원인 확인 (identified)</option>
+              <option value="monitoring">모니터링 중 (monitoring)</option>
+              <option value="resolved">복구 완료 (resolved)</option>
+            </select>
+          </div>
+          <div class="field full"><label>영향 서비스</label><div class="checks" id="incServices"></div></div>
+          <div class="field full"><label for="incMessage">메시지 (한국어)</label><textarea id="incMessage" placeholder="현재 상황과 조치 내용을 적어 주세요."></textarea></div>
+          <div class="field full"><label for="incMessageEn">Message (English)</label><textarea id="incMessageEn" placeholder="Describe the current situation and actions."></textarea></div>
+          <div class="field full"><label class="checks" style="border:none;background:none;padding:0"><span><input type="checkbox" id="incNotify" checked> 구독자에게 이메일 알림 발송</span></label></div>
+          <div class="field full"><div class="admin-row" style="margin-top:0"><button type="submit" class="btn primary">장애 등록</button></div></div>
+        </form>
+        <p class="admin-msg" id="incMsg"></p>
+      </div>
+    </section>
+
+    <section class="admin-panel">
+      <div class="card">
+        <h2>장애 목록</h2>
+        <div id="incidentList"><div class="empty-line">불러오는 중…</div></div>
+      </div>
+    </section>
+
+    <section class="admin-panel">
+      <div class="card">
+        <h2>정기점검 등록</h2>
+        <form id="maintForm" class="form-grid" autocomplete="off">
+          <div class="field"><label for="mntTitle">제목 (한국어) *</label><input type="text" id="mntTitle" placeholder="예: DB·클라우드·OAuth 서비스 정기점검"></div>
+          <div class="field"><label for="mntTitleEn">Title (English)</label><input type="text" id="mntTitleEn" placeholder="e.g. Scheduled DB maintenance"></div>
+          <div class="field"><label for="mntStart">시작 (KST)</label><input type="datetime-local" id="mntStart"></div>
+          <div class="field"><label for="mntEnd">종료 (KST)</label><input type="datetime-local" id="mntEnd"></div>
+          <div class="field full"><label for="mntDesc">설명 (한국어)</label><textarea id="mntDesc" placeholder="점검 내용과 영향을 적어 주세요."></textarea></div>
+          <div class="field full"><label for="mntDescEn">Description (English)</label><textarea id="mntDescEn" placeholder="Maintenance details and impact."></textarea></div>
+          <div class="field full"><label>영향 서비스</label><div class="checks" id="mntServices"></div></div>
+          <div class="field full"><label class="checks" style="border:none;background:none;padding:0"><span><input type="checkbox" id="mntNotify"> 구독자에게 이메일 알림 발송</span></label></div>
+          <div class="field full"><div class="admin-row" style="margin-top:0"><button type="submit" class="btn primary">정기점검 등록</button></div></div>
+        </form>
+        <p class="admin-msg" id="mntMsg"></p>
+      </div>
+    </section>
+
+    <section class="admin-panel">
+      <div class="card">
+        <h2>정기점검 목록</h2>
+        <div id="maintList"><div class="empty-line">불러오는 중…</div></div>
+      </div>
+    </section>
+  </div>
+</div>
+
+<script src="/admin.js"></script>
+</body>
+</html>
