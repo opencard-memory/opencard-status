@@ -122,11 +122,6 @@ const SERVICES = [
     category: "tool", url: "https://pdf.opencard.uk",
   },
   {
-    id: "seoultetris", name: "로컬 테트리스", nameEn: "Local Tetris",
-    desc: "친구와 함께하는 로컬 멀티 테트리스", descEn: "Local multiplayer Tetris with friends",
-    category: "tool", url: "https://seoultetris.pages.dev",
-  },
-  {
     id: "keepfree", name: "OPEN ANDROID 모니터", nameEn: "OPEN ANDROID Monitor",
     desc: "안드로이드 개방성 캠페인 페이지", descEn: "Android openness campaign page",
     category: "tool", url: "https://keepfree.opencard.uk",
@@ -827,7 +822,7 @@ async function notifyEvents(env, events) {
   let skipped = 0;
   for (const ev of events) {
     for (const sub of subs) {
-      // Workers Free allows 50 fetch() subrequests per invocation (18 go to health checks).
+      // Workers Free allows 50 fetch() subrequests per invocation (17 go to health checks).
       if (sent + failed >= MAX_ALERT_SENDS_PER_RUN) { skipped += 1; continue; }
       const mail = buildEventEmail(sub.lang === "en" ? "en" : "ko", ev, sub);
       if (!mail) continue;
