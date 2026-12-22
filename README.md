@@ -10,19 +10,20 @@
 | --- | --- |
 | 프론트엔드 + API + Cron | Cloudflare Worker `opencard-status` (단일 ES 모듈, `dist/worker.js`) |
 | 상태 저장 | Workers KV 네임스페이스 `opencard-status` (바인딩 `STATUS_KV`, 키 `state:v1`·`sub:<token>`) |
-| 헬스 체크 | Cron Trigger `*/5 * * * *` (5분마다 16개 서비스 점검, 첫 응답 200·본문 확인·응답 시간 기록) |
+| 헬스 체크 | Cron Trigger `*/5 * * * *` (5분마다 21개 서비스 점검, 첫 응답 200·본문 확인·응답 시간 기록) |
 | 이메일 알림 | Resend API (`status@opencard.uk`, 도메인 `opencard.uk` DKIM/SPF 검증 완료) |
 | 도메인 | `status.opencard.uk` — Workers Custom Domain (Cloudflare DNS `opencard.uk` 존) |
 | 정적 자산 | `public/` — `/`, `/terms`, `/privacy`, `/admin`, `/robots.txt`, `/sitemap.xml`, `/404` |
 
-## 모니터링 대상 (16개 · OpenNavi 제외)
+## 모니터링 대상 (21개 · OpenNavi 제외)
 
 핵심: OpenCard 홈페이지(`www.opencard.uk`), OpenCard API(`koreabrawl.duckdns.org:1082/api/health`)
 클라우드·계정: OpenCard Cloud(`cloud.opencard.uk`), OpenCard One(`account.opencard.uk` `/api/health`)
 AI: OpenCard AI(`chat.opencard.uk`), OpenCard AI Studio(`aiapihost.opencard.uk`), OpenCard Code(`codemaker.opencard.uk`), AI 무한 토론장(`aidualtalk.pages.dev`)
 서울 지하철: OpenCard Voice(`seoulmetrovoice.opencard.uk`), OpenCard Metro(`seoulmetroscreen.opencard.uk`)
 뉴스·미디어: 조이고뉴스 2(`www.joygonews.uk`, `m.joygonews.uk`), JEGA TV(`jegatv.joygonews.uk`)
-도구: OpenCard Message(`message.opencard.uk`), OpenCard PDF(`pdf.opencard.uk`), OPEN ANDROID 모니터(`keepfree.opencard.uk`)
+도구: OpenCard Message(`message.opencard.uk`), OpenCard PDF(`pdf.opencard.uk`), OPEN ANDROID 모니터(`keepfree.opencard.uk`), OpenCard Developers(`developers.opencard.uk`), OpenCard Paste(`paste.opencard.uk`), OpenCard Go(`go.opencard.uk`)
+지원·블로그: OpenCard Support(`support.opencard.uk`), OpenCard Blog(`blog.opencard.uk`)
 
 ## 기능
 
@@ -83,7 +84,7 @@ python3 scripts/deploy.py
 
 ### Workers Free 플랜 한도 설계
 
-- **fetch 서브리퀘스트 50회/호출**: 헬스 체크 17회 + 알림 메일 최대 22통(`MAX_ALERT_SENDS_PER_RUN`)으로 제한. 구독자 상한 25명(`MAX_SUBSCRIBERS`, 초과 시 429 `too_many`).
+- **fetch 서브리퀘스트 50회/호출**: 헬스 체크 21회 + 알림 메일 최대 22통(`MAX_ALERT_SENDS_PER_RUN`)으로 제한. 구독자 상한 25명(`MAX_SUBSCRIBERS`, 초과 시 429 `too_many`).
 - **KV 일일 한도(계정)**: 쓰기 1,000회/일 — 5분 Cron의 상태 저장은 약 288회/일로 여유 있음. 목록 호출은 구독자 확인·어드민 조회 때만 사용.
 
 ### Resend (이메일 발송)

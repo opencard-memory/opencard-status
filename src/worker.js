@@ -121,6 +121,36 @@ const SERVICES = [
     desc: "안드로이드 개방성 캠페인 페이지", descEn: "Android openness campaign page",
     category: "tool", url: "https://keepfree.opencard.uk",
   },
+  {
+    id: "developers", name: "OpenCard Developers", nameEn: "OpenCard Developers",
+    desc: "OpenCard API·OAuth 문서와 공식 SDK", descEn: "OpenCard API and OAuth docs, plus official SDKs",
+    category: "tool", url: "https://developers.opencard.uk",
+    checkUrl: "https://developers.opencard.uk/healthz", expectBody: '"ok":true',
+  },
+  {
+    id: "support", name: "OpenCard Support", nameEn: "OpenCard Support",
+    desc: "FAQ·도움말과 문의 접수 지원 포털", descEn: "Help center, FAQs and ticket support",
+    category: "cloud", url: "https://support.opencard.uk",
+    checkUrl: "https://support.opencard.uk/api/health", expectBody: '"ok":true',
+  },
+  {
+    id: "blog", name: "OpenCard Blog", nameEn: "OpenCard Blog",
+    desc: "OpenCard 공식 기술 블로그", descEn: "The official OpenCard engineering blog",
+    category: "news", url: "https://blog.opencard.uk",
+    checkUrl: "https://blog.opencard.uk/healthz", expectBody: '"ok":true',
+  },
+  {
+    id: "paste", name: "OpenCard Paste", nameEn: "OpenCard Paste",
+    desc: "코드·텍스트 공유 서비스", descEn: "Share code and text instantly",
+    category: "tool", url: "https://paste.opencard.uk",
+    checkUrl: "https://paste.opencard.uk/api/health", expectBody: '"ok":true',
+  },
+  {
+    id: "go", name: "OpenCard Go", nameEn: "OpenCard Go",
+    desc: "짧은 주소를 만드는 단축 URL 서비스", descEn: "URL shortener for opencard.uk links",
+    category: "tool", url: "https://go.opencard.uk",
+    checkUrl: "https://go.opencard.uk/api/health", expectBody: '"ok":true',
+  },
 ];
 
 const SERVICE_BY_ID = Object.fromEntries(SERVICES.map((s) => [s.id, s]));
