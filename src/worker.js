@@ -125,31 +125,31 @@ const SERVICES = [
     id: "developers", name: "OpenCard Developers", nameEn: "OpenCard Developers",
     desc: "OpenCard API·OAuth 문서와 공식 SDK", descEn: "OpenCard API and OAuth docs, plus official SDKs",
     category: "tool", url: "https://developers.opencard.uk",
-    checkUrl: "https://developers.opencard.uk/healthz", expectBody: '"ok":true',
+    checkUrl: "https://developers.opencard.uk/healthz", expectBody: '"ok":true', binding: "SVC_DEVELOPERS",
   },
   {
     id: "support", name: "OpenCard Support", nameEn: "OpenCard Support",
     desc: "FAQ·도움말과 문의 접수 지원 포털", descEn: "Help center, FAQs and ticket support",
     category: "cloud", url: "https://support.opencard.uk",
-    checkUrl: "https://support.opencard.uk/api/health", expectBody: '"ok":true',
+    checkUrl: "https://support.opencard.uk/api/health", expectBody: '"ok":true', binding: "SVC_SUPPORT",
   },
   {
     id: "blog", name: "OpenCard Blog", nameEn: "OpenCard Blog",
     desc: "OpenCard 공식 기술 블로그", descEn: "The official OpenCard engineering blog",
     category: "news", url: "https://blog.opencard.uk",
-    checkUrl: "https://blog.opencard.uk/healthz", expectBody: '"ok":true',
+    checkUrl: "https://blog.opencard.uk/healthz", expectBody: '"ok":true', binding: "SVC_BLOG",
   },
   {
     id: "paste", name: "OpenCard Paste", nameEn: "OpenCard Paste",
     desc: "코드·텍스트 공유 서비스", descEn: "Share code and text instantly",
     category: "tool", url: "https://paste.opencard.uk",
-    checkUrl: "https://paste.opencard.uk/api/health", expectBody: '"ok":true',
+    checkUrl: "https://paste.opencard.uk/api/health", expectBody: '"ok":true', binding: "SVC_PASTE",
   },
   {
     id: "go", name: "OpenCard Go", nameEn: "OpenCard Go",
     desc: "짧은 주소를 만드는 단축 URL 서비스", descEn: "URL shortener for opencard.uk links",
     category: "tool", url: "https://go.opencard.uk",
-    checkUrl: "https://go.opencard.uk/api/health", expectBody: '"ok":true',
+    checkUrl: "https://go.opencard.uk/api/health", expectBody: '"ok":true', binding: "SVC_GO",
   },
 ];
 
@@ -321,12 +321,13 @@ function activeMaintenanceFor(state, svcId, now = Date.now()) {
 /* Health checks                                                       */
 /* ------------------------------------------------------------------ */
 
-async function checkOne(svc) {
+async function checkOne(svc, env) {
   const t0 = Date.now();
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), CHECK_TIMEOUT_MS);
   try {
-    const res = await fetch(svc.checkUrl || svc.url, {
+    const target = svc.checkUrl || svc.url;
+    const init = {
       method: "GET",
       redirect: "follow",
       signal: ctrl.signal,
@@ -336,7 +337,12 @@ async function checkOne(svc) {
         "Cache-Control": "no-cache",
         "Pragma": "no-cache",
       },
-    });
+    };
+    // Workers on the same zone cannot be reached through a public route from another Worker
+    // (the subrequest goes to the dummy origin and returns 522), so sibling Workers are
+    // checked through service bindings injected by deploy.py.
+    const binding = svc.binding && env ? env[svc.binding] : null;
+    const res = binding ? await binding.fetch(target, init) : await fetch(target, init);
     const responseMs = Math.max(0, Date.now() - t0);
     const httpStatus = res.status;
     const expect = svc.expectStatus === undefined ? 200 : svc.expectStatus;
@@ -412,7 +418,7 @@ async function runChecks(env, opts = {}) {
   const cutoff = kstDate(now - (HISTORY_DAYS + 5) * DAY_MS);
 
   const results = await Promise.all(
-    SERVICES.map(async (svc) => ({ svc, res: await checkOne(svc) }))
+    SERVICES.map(async (svc) => ({ svc, res: await checkOne(svc, env) }))
   );
 
   const events = [];

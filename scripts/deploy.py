@@ -96,6 +96,11 @@ def upload_worker(kv_id):
             {"type": "secret_text", "name": "STATUS_ADMIN_TOKEN", "text": ADMIN_TOKEN},
             {"type": "secret_text", "name": "RESEND_API_KEY", "text": RESEND_KEY},
             {"type": "plain_text", "name": "SITE_URL", "text": "https://status.opencard.uk"},
+            {"type": "service", "name": "SVC_DEVELOPERS", "service": "opencard-developers", "environment": "production"},
+            {"type": "service", "name": "SVC_SUPPORT", "service": "opencard-support", "environment": "production"},
+            {"type": "service", "name": "SVC_BLOG", "service": "opencard-blog", "environment": "production"},
+            {"type": "service", "name": "SVC_PASTE", "service": "opencard-paste", "environment": "production"},
+            {"type": "service", "name": "SVC_GO", "service": "opencard-go", "environment": "production"},
         ],
     }
     body, ctype = multipart([
