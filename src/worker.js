@@ -964,6 +964,292 @@ a.btn{display:inline-block;background:#2f5bff;color:#fff;text-decoration:none;fo
 }
 
 /* ------------------------------------------------------------------ */
+/* Server-side rendering for "/" (rich initial HTML for SEO/no-JS)     */
+/* ------------------------------------------------------------------ */
+
+const SSR_MONS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function ssrKstParts(iso) {
+  const ms = typeof iso === "number" ? iso : Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  const k = new Date(ms + KST_OFFSET);
+  return { y: k.getUTCFullYear(), m: k.getUTCMonth() + 1, d: k.getUTCDate(), hh: pad2(k.getUTCHours()), mm: pad2(k.getUTCMinutes()) };
+}
+
+function ssrFmtDateTime(iso, en = false, shortYear = false) {
+  const p = ssrKstParts(iso);
+  if (!p) return "—";
+  if (en) return SSR_MONS[p.m - 1] + " " + p.d + (shortYear ? "" : ", " + p.y) + " " + p.hh + ":" + p.mm + " KST";
+  return (shortYear ? "" : p.y + ". ") + p.m + ". " + p.d + ". " + p.hh + ":" + p.mm + " KST";
+}
+
+function ssrFmtTime(iso) {
+  const p = ssrKstParts(iso);
+  return p ? p.hh + ":" + p.mm : "—";
+}
+
+function ssrFmtRange(startIso, endIso, en = false) {
+  const a = ssrKstParts(startIso);
+  const b = ssrKstParts(endIso);
+  if (!a) return "—";
+  if (!b) return ssrFmtDateTime(startIso, en, true);
+  if (en) {
+    const left = SSR_MONS[a.m - 1] + " " + a.d + " " + a.hh + ":" + a.mm;
+    const right = (a.y === b.y ? "" : b.y + " ") + SSR_MONS[b.m - 1] + " " + b.d + " " + b.hh + ":" + b.mm;
+    return left + " – " + right + " KST";
+  }
+  return a.y + ". " + a.m + ". " + a.d + ". " + a.hh + ":" + a.mm + " ~ " + b.m + ". " + b.d + ". " + b.hh + ":" + b.mm + " KST";
+}
+
+function ssrFmtDay(dayStr, en = false) {
+  const parts = String(dayStr).split("-");
+  if (parts.length !== 3) return dayStr;
+  if (en) return SSR_MONS[(+parts[1]) - 1] + " " + (+parts[2]);
+  return (+parts[1]) + ". " + (+parts[2]) + ".";
+}
+
+function ssrFmtDuration(startIso, endIso, en = false) {
+  const ms = Date.parse(endIso) - Date.parse(startIso);
+  if (!Number.isFinite(ms) || ms < 0) return "—";
+  const mins = Math.round(ms / 60000);
+  const d = Math.floor(mins / 1440);
+  const h = Math.floor((mins % 1440) / 60);
+  const m = mins % 60;
+  if (en) {
+    if (d > 0) return d + "d " + h + "h";
+    if (h > 0) return h + "h " + m + "m";
+    return m + "m";
+  }
+  if (d > 0) return d + "일 " + (h ? h + "시간 " : "");
+  if (h > 0) return h + "시간 " + (m ? m + "분" : "");
+  return m + "분";
+}
+
+function ssrUptimeFmt(v) {
+  if (v == null) return "—";
+  const s = v.toFixed(2);
+  return s.slice(-3) === ".00" ? s.slice(0, -3) + "%" : s + "%";
+}
+
+function ssrStatusClass(st) {
+  return ({ operational: "ok", degraded: "warn", outage: "bad", maintenance: "maint" })[st] || "unknown";
+}
+
+function ssrStatusLabel(st, en = false) {
+  const labels = en
+    ? { operational: "Operational", degraded: "Degraded", outage: "Outage", maintenance: "Maintenance" }
+    : { operational: "정상", degraded: "응답 지연", outage: "서비스 중단", maintenance: "점검 중" };
+  return labels[st] || (en ? "Checking" : "확인 중");
+}
+
+function ssrSevLabel(s, en = false) {
+  if (en) return ({ critical: "Critical", major: "Major incident", minor: "Minor incident" })[s] || "Minor incident";
+  return ({ critical: "심각", major: "주요 장애", minor: "경미한 장애" })[s] || "경미한 장애";
+}
+
+function ssrIncStatusLabel(s, en = false) {
+  if (en) return ({ investigating: "Investigating", identified: "Identified", monitoring: "Monitoring", resolved: "Resolved" })[s] || s;
+  return ({ investigating: "조사 중", identified: "원인 확인", monitoring: "모니터링 중", resolved: "복구 완료" })[s] || s;
+}
+
+function ssrMntPhaseLabel(p, en = false) {
+  if (en) return ({ scheduled: "Scheduled", in_progress: "In progress", completed: "Completed", cancelled: "Cancelled" })[p] || p;
+  return ({ scheduled: "예정된 점검", in_progress: "점검 진행 중", completed: "점검 완료", cancelled: "점검 취소" })[p] || p;
+}
+
+function ssrBarClass(day) {
+  if (!day || !day.t) return "empty";
+  if (!day.down && !day.deg) return "ok";
+  if (!day.down && day.deg > 0) return "warn";
+  if ((day.u != null ? day.u : 0) >= 99) return "warn";
+  return "bad";
+}
+
+function ssrBarsHtml(days, en = false) {
+  return (days || []).map((day) => {
+    const c = ssrBarClass(day);
+    const tip = c === "empty"
+      ? ssrFmtDay(day.d, en) + " · " + (en ? "No data" : "데이터 없음")
+      : ssrFmtDay(day.d, en) + " · " + (en ? "Uptime " : "가동률 ") + day.u + "% · " + (en ? "Avg " : "평균 ") + day.ms + "ms (" + day.t + (en ? " checks" : "회 검사") + ")";
+    return '<i class="bar ' + c + '" title="' + esc(tip) + '"></i>';
+  }).join("");
+}
+
+function ssrUpdateLines(updates, en = false) {
+  return (updates || []).map((u) => {
+    const msg = en ? (u.messageEn || u.message) : (u.message || u.messageEn);
+    return '<div class="update-line"><span class="upd-time">' + esc(ssrFmtTime(u.at)) + '</span><span>' + esc(msg) + '</span></div>';
+  }).join("");
+}
+
+function ssrServicesHtml(data, en = false) {
+  const cats = data.categories || [];
+  const services = data.services || [];
+  let html = "";
+  cats.forEach((cat) => {
+    const group = services.filter((s) => s.category === cat.id);
+    if (!group.length) return;
+    html += '<div class="cat-block">' +
+      '<div class="cat-title"><span>' + esc(en ? (cat.nameEn || cat.name) : cat.name) + '</span><span class="cat-line"></span></div>' +
+      '<div class="card svc-card">';
+    group.forEach((s) => {
+      const name = en ? (s.nameEn || s.name) : (s.name || s.nameEn);
+      const desc = en ? (s.descEn || s.desc) : (s.desc || s.descEn);
+      const domain = String(s.url || "").replace(/^https?:\/\//, "").replace(/\/+$/, "");
+      const cls = ssrStatusClass(s.status);
+      const ms = s.responseMs != null ? s.responseMs + "ms" : "—";
+      const up = ssrUptimeFmt(s.uptime90);
+      html += '<div class="svc-row" data-id="' + esc(s.id) + '" role="button" tabindex="0" aria-expanded="false">' +
+        '<div class="svc-main">' +
+          '<span class="dot ' + cls + '"></span>' +
+          '<div class="svc-text">' +
+            '<a class="svc-name" href="' + esc(s.url) + '" target="_blank" rel="noopener" data-stop="1">' + esc(name) + ' <span class="ext">↗</span></a>' +
+            '<span class="svc-desc"><span class="svc-domain">' + esc(domain) + '</span> · ' + esc(desc) + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="svc-metrics">' +
+          '<div class="bars" aria-hidden="true">' + ssrBarsHtml(s.days, en) + '</div>' +
+          '<div class="svc-nums"><span>' + esc(en ? "Uptime" : "가동률") + ' ' + esc(up) + '</span><span class="ms">' + esc(ms) + '</span></div>' +
+        '</div>' +
+        '<div class="svc-right"><span class="pill ' + cls + '">' + esc(ssrStatusLabel(s.status, en)) + '</span></div>' +
+      '</div>' +
+      '<div class="svc-detail hidden" data-detail="' + esc(s.id) + '"></div>';
+    });
+    html += '</div></div>';
+  });
+  return html || '<div class="card svc-card"><div class="empty-line">' + esc(en ? "No data" : "데이터 없음") + '</div></div>';
+}
+
+function ssrActiveIncidentsHtml(data, en = false) {
+  const incs = data.incidents || [];
+  if (!incs.length) return "";
+  return incs.map((inc) => {
+    const title = en ? (inc.titleEn || inc.title) : (inc.title || inc.titleEn);
+    const sevCls = inc.severity === "critical" || inc.severity === "major" ? "bad" : "warn";
+    return '<div class="notice-card active-inc">' +
+      '<div class="notice-top">' +
+      '<span class="badge ' + sevCls + '">' + esc(ssrSevLabel(inc.severity, en)) + '</span>' +
+      '<span class="badge neutral">' + esc(ssrIncStatusLabel(inc.status, en)) + '</span>' +
+      '<h3>' + esc(title) + '</h3>' +
+      '<span class="notice-when">' + esc(en ? "Started" : "시작") + ' ' + esc(ssrFmtDateTime(inc.startedAt, en, true)) + '</span>' +
+      '</div>' +
+      ssrUpdateLines(inc.updates, en) +
+      '</div>';
+  }).join("");
+}
+
+function ssrMaintenancesHtml(data, en = false) {
+  const ms = (data.maintenances || []).filter((m) => m.phase === "scheduled" || m.phase === "in_progress");
+  if (!ms.length) return "";
+  return ms.map((m) => {
+    const title = en ? (m.titleEn || m.title) : (m.title || m.titleEn);
+    const desc = en ? (m.descriptionEn || m.description) : (m.description || m.descriptionEn);
+    return '<div class="notice-card maint">' +
+      '<div class="notice-top">' +
+      '<span class="badge maint">' + esc(ssrMntPhaseLabel(m.phase, en)) + '</span>' +
+      '<h3>' + esc(title) + '</h3>' +
+      '<span class="notice-when">' + esc(ssrFmtRange(m.startAt, m.endAt, en)) + '</span>' +
+      '</div>' +
+      (desc ? '<p class="notice-desc">' + esc(desc) + '</p>' : '') +
+      '</div>';
+  }).join("");
+}
+
+function ssrHistoryHtml(data, en = false) {
+  const items = [];
+  (data.incidentHistory || []).forEach((inc) => {
+    items.push({ kind: "incident", at: Date.parse(inc.resolvedAt || inc.startedAt) || 0, inc });
+  });
+  (data.maintenances || []).forEach((m) => {
+    if (m.phase === "completed") items.push({ kind: "maint", at: Date.parse(m.endAt) || 0, mnt: m });
+  });
+  items.sort((a, b) => b.at - a.at);
+  if (!items.length) {
+    return '<div class="empty-line">' + esc(en ? "No incidents or maintenance recorded yet." : "아직 기록된 장애나 점검 이력이 없습니다.") + '</div>';
+  }
+  return items.map((it) => {
+    if (it.kind === "incident") {
+      const inc = it.inc;
+      const title = en ? (inc.titleEn || inc.title) : (inc.title || inc.titleEn);
+      const sevCls = inc.severity === "critical" || inc.severity === "major" ? "bad" : "warn";
+      return '<details class="history-item">' +
+        '<summary>' +
+          '<span class="badge ok">' + esc(ssrIncStatusLabel("resolved", en)) + '</span>' +
+          '<span class="badge ' + sevCls + '">' + esc(ssrSevLabel(inc.severity, en)) + '</span>' +
+          '<span class="history-title">' + esc(title) + '</span>' +
+          '<span class="history-date">' + esc(ssrFmtRange(inc.startedAt, inc.resolvedAt || inc.startedAt, en)) + ' · ' + esc(ssrFmtDuration(inc.startedAt, inc.resolvedAt || inc.startedAt, en)) + '</span>' +
+        '</summary>' +
+        '<div class="history-body">' + ssrUpdateLines(inc.updates, en) + '</div>' +
+      '</details>';
+    }
+    const m = it.mnt;
+    const mtitle = en ? (m.titleEn || m.title) : (m.title || m.titleEn);
+    const mdesc = en ? (m.descriptionEn || m.description) : (m.description || m.descriptionEn);
+    return '<details class="history-item">' +
+      '<summary>' +
+        '<span class="badge maint">' + esc(ssrMntPhaseLabel("completed", en)) + '</span>' +
+        '<span class="history-title">' + esc(mtitle) + '</span>' +
+        '<span class="history-date">' + esc(ssrFmtRange(m.startAt, m.endAt, en)) + '</span>' +
+      '</summary>' +
+      '<div class="history-body">' + (mdesc ? '<div class="update-line"><span>' + esc(mdesc) + '</span></div>' : '') + '</div>' +
+    '</details>';
+  }).join("");
+}
+
+function ssrReplace(html, key, value) {
+  const start = "<!--SSR:" + key + "-->";
+  const end = "<!--/SSR:" + key + "-->";
+  const i = html.indexOf(start);
+  if (i < 0) return html;
+  const j = html.indexOf(end, i + start.length);
+  if (j < 0) return html;
+  return html.slice(0, i) + value + html.slice(j + end.length);
+}
+
+function renderIndexSsr(state, lang = "ko") {
+  const template = ASSETS["/index.html"] || "";
+  if (!template) return "";
+  const en = lang === "en";
+  const data = buildPublicStatus(state);
+  const overall = data.overall || "operational";
+  const heroKeys = en
+    ? { operational: "All systems operational", degraded: "Some services are experiencing degraded performance", outage: "Some services are experiencing an outage", maintenance: "Scheduled maintenance is in progress" }
+    : { operational: "모든 서비스가 정상 작동 중입니다", degraded: "일부 서비스의 응답이 지연되고 있습니다", outage: "일부 서비스에 장애가 발생했습니다", maintenance: "서비스 정기점검이 진행 중입니다" };
+  const orb = ({ operational: "ok", degraded: "warn", outage: "bad", maintenance: "maint" })[overall] || "unknown";
+  const heroTitle = heroKeys[overall] || heroKeys.operational;
+  const updatedStr = data.updatedAt ? ssrFmtDateTime(data.updatedAt, en, true) : "—";
+  const heroSub = en
+    ? "Last checked <b>" + esc(updatedStr) + "</b> · Auto-check every 5 min · state saved on change, otherwise every 30 min"
+    : "마지막 확인 <b>" + esc(updatedStr) + "</b> · 5분마다 자동 점검 · 상태는 변경 시 즉시, 평소 30분마다 저장";
+  const st = data.stats || {};
+  const uptimeVal = st.uptime90 == null ? "—" : ssrUptimeFmt(st.uptime90);
+  const avg = st.currentAvgMs != null ? st.currentAvgMs : st.avgResponseMs90;
+  const responseVal = avg == null ? "—" : avg + "ms";
+  const serviceVal = st.serviceCount != null ? String(st.serviceCount) : "—";
+  const incVal = data.incidents ? String(data.incidents.length) : "0";
+  const activeHtml = ssrActiveIncidentsHtml(data, en);
+  const maintHtml = ssrMaintenancesHtml(data, en);
+
+  let out = template;
+  out = ssrReplace(out, "overall", esc(overall));
+  out = ssrReplace(out, "orbClass", orb);
+  out = ssrReplace(out, "heroTitle", esc(heroTitle));
+  out = ssrReplace(out, "heroSub", heroSub);
+  out = ssrReplace(out, "statUptime", esc(uptimeVal));
+  out = ssrReplace(out, "statResponse", esc(responseVal));
+  out = ssrReplace(out, "statServices", esc(serviceVal));
+  out = ssrReplace(out, "statIncidents", esc(incVal));
+  out = ssrReplace(out, "servicesUpdated", esc(data.updatedAt ? (en ? "Updated " : "업데이트 ") + ssrFmtDateTime(data.updatedAt, en, true) : ""));
+  out = ssrReplace(out, "activeIncidentClass", activeHtml ? "" : " hidden");
+  out = ssrReplace(out, "activeIncidents", activeHtml);
+  out = ssrReplace(out, "maintClass", maintHtml ? "" : " hidden");
+  out = ssrReplace(out, "maintenances", maintHtml);
+  out = ssrReplace(out, "services", ssrServicesHtml(data, en));
+  out = ssrReplace(out, "history", ssrHistoryHtml(data, en));
+  return out;
+}
+
+/* ------------------------------------------------------------------ */
 /* Request handlers                                                    */
 /* ------------------------------------------------------------------ */
 
@@ -1252,7 +1538,7 @@ async function handleAdmin(request, env, url) {
   return json({ ok: false, error: "not_found" }, 404);
 }
 
-function serveAsset(pathname) {
+function serveAsset(pathname, bodyOverride) {
   let key = pathname === "/" ? "/index.html" : pathname;
   if (key === "/terms") key = "/terms.html";
   else if (key === "/privacy") key = "/privacy.html";
@@ -1261,7 +1547,7 @@ function serveAsset(pathname) {
   const ext = (key.match(/\.[a-z0-9]+$/i) || [""])[0].toLowerCase();
   const type = ASSET_TYPES[ext] || "application/octet-stream";
   const cache = ext === ".html" || ext === ".txt" || ext === ".xml" ? "no-cache" : "public, max-age=300";
-  return new Response(ASSETS[key], {
+  return new Response(typeof bodyOverride === "string" ? bodyOverride : ASSETS[key], {
     status: 200,
     headers: {
       "Content-Type": type,
@@ -1314,6 +1600,18 @@ async function handleFetch(request, env) {
 
   if (method !== "GET" && method !== "HEAD") {
     return new Response("Method Not Allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
+  }
+
+  if (path === "/" || path === "/index.html") {
+    try {
+      const state = await getState(env);
+      const lang = url.searchParams.get("lang") === "en" ? "en" : "ko";
+      const rendered = renderIndexSsr(state, lang);
+      const ssrAsset = rendered ? serveAsset(path, rendered) : null;
+      if (ssrAsset) return ssrAsset;
+    } catch (e) {
+      console.error("status page SSR failed", e);
+    }
   }
 
   const asset = serveAsset(path);

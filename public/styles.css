@@ -248,6 +248,23 @@ main { padding: 26px 0 40px; }
 .detail-item strong { font-size: 14px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
 .detail-foot { margin-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
 
+/* ---------- About / how it works / noscript ---------- */
+.about-card { padding: 22px 24px; }
+.about-card h2 { margin: 0 0 8px; font-size: 17px; font-weight: 800; letter-spacing: -0.02em; }
+.about-card > p { margin: 0; color: #c7d4ea; font-size: 13.5px; line-height: 1.7; }
+.info-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 14px; }
+.info-item { background: var(--card-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px 13px; }
+.info-item h3 { margin: 0 0 4px; font-size: 13.5px; font-weight: 750; letter-spacing: -0.01em; }
+.info-item p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.how-list { margin: 0; padding-left: 20px; display: grid; gap: 8px; }
+.how-list li { color: #c7d4ea; font-size: 13.5px; line-height: 1.65; }
+.how-list li::marker { color: var(--accent-2); font-weight: 700; }
+.noscript-notice { margin-top: 14px; padding: 14px 16px; border-color: var(--border-strong); }
+.noscript-notice strong { display: block; font-size: 13.5px; margin-bottom: 4px; }
+.noscript-notice p { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.65; }
+.svc-desc .svc-domain { color: var(--dim); font-weight: 600; }
+.svc-row.static-row { grid-template-columns: minmax(0, 1fr) auto; }
+
 /* ---------- History list ---------- */
 .history-card { overflow: hidden; }
 .history-item { border-bottom: 1px solid var(--border); }
@@ -325,6 +342,11 @@ footer { border-top: 1px solid var(--border); padding: 22px 0 34px; margin-top: 
 
   .section { margin-top: 22px; }
   .section-head h2 { font-size: 16px; }
+  .about-card { padding: 16px 15px; }
+  .info-grid { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .info-item { padding: 10px 11px; }
+  .how-list { padding-left: 18px; gap: 7px; }
+  .how-list li { font-size: 12.5px; }
 
   .svc-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 10px; padding: 12px 13px; align-items: start; }
   .svc-main { grid-column: 1; }

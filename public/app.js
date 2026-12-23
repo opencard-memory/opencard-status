@@ -30,6 +30,23 @@
       maintSub: '점검 시간에는 일부 서비스가 중단되거나 불안정할 수 있습니다.',
       servicesTitle: '서비스 상태',
       historyTitle: '장애 및 점검 이력',
+      aboutTitle: 'OpenCard 서비스 상태 페이지',
+      aboutDesc: 'OpenCard Status(status.opencard.uk)는 OpenCard의 웹 서비스와 API 21곳의 운영 상태를 안내하는 공식 상태 페이지입니다. 홈서버(opencard)와 독립적으로 Cloudflare Workers에서 5분마다 자동 점검하며, 최근 90일 가동률과 평균 응답 시간, 장애 이력, 정기점검 일정을 한곳에서 보여 줍니다.',
+      info1Title: '5분마다 실시간 점검',
+      info1Desc: '21개 서비스와 API에 직접 접속해 HTTP 상태 코드, 응답 시간, 필수 응답 본문을 확인합니다.',
+      info2Title: '최근 90일 가동률',
+      info2Desc: '서비스별 일별 가동률과 평균 응답 시간을 90일간 기록해 장애와 추세를 한눈에 보여 줍니다.',
+      info3Title: '장애·정기점검 이력',
+      info3Desc: '연속 2회 비정상 점검 시 장애를 자동 등록하고, 복구와 정기점검 일정을 타임라인으로 안내합니다.',
+      info4Title: '이메일 상태 알림',
+      info4Desc: '장애 발생·복구·업데이트·정기점검 소식을 등록한 이메일로 받아볼 수 있습니다.',
+      howTitle: '상태 확인 방법',
+      how1: 'Cloudflare Workers Cron Trigger가 5분마다 21개 서비스의 공개 주소(또는 /api/health 같은 헬스 체크 주소)에 GET 요청을 보냅니다.',
+      how2: 'HTTP 200 응답과 필수 본문이 10초 안에 돌아오면 정상으로 기록하고, 응답이 2.5초보다 느리면 응답 지연으로 표시합니다.',
+      how3: '같은 서비스에서 연속 2회(약 10분) 비정상 응답이 감지되면 장애를 자동 등록하고, 연속 2회 정상 응답을 확인하면 복구 처리합니다.',
+      how4: '정기점검 시간에는 해당 서비스를 점검 중으로 표시하며, 점검 중 발생한 오류는 장애로 중복 집계하지 않습니다.',
+      how5: '점검 결과는 최근 90일 동안 날짜별로 저장되어 가동률·평균 응답 시간·검사 횟수로 집계됩니다. 브라우저를 열어 두면 1분마다 화면이 자동 갱신됩니다.',
+      historyStatic: '최근 장애 및 정기점검 이력은 자동 점검 결과와 함께 이곳에 표시됩니다.',
       loading: '불러오는 중…',
       subTitle: '이메일로 상태 알림 받기',
       subDesc: '서비스에 장애가 발생하거나 복구되면 등록하신 이메일로 알려 드려요. 언제든 수신을 해지할 수 있습니다.',
@@ -110,6 +127,23 @@
       maintSub: 'Some services may be unavailable or unstable during maintenance windows.',
       servicesTitle: 'Service status',
       historyTitle: 'Incident & maintenance history',
+      aboutTitle: 'About OpenCard Status',
+      aboutDesc: 'OpenCard Status (status.opencard.uk) is the official status page for OpenCard\'s 21 web services and APIs. It runs independently of the home server on Cloudflare Workers, checks every service every 5 minutes, and shows 90-day uptime, average response times, incident history, and scheduled maintenance in one place.',
+      info1Title: 'Live checks every 5 minutes',
+      info1Desc: 'We contact each of the 21 services and APIs directly and verify HTTP status, response time, and the expected response body.',
+      info2Title: '90-day uptime history',
+      info2Desc: 'Daily uptime and average response time are kept for 90 days so incidents and trends are visible at a glance.',
+      info3Title: 'Incidents & maintenance',
+      info3Desc: 'Two consecutive failed checks open an incident automatically; recoveries and scheduled maintenance appear on the timeline.',
+      info4Title: 'Email status alerts',
+      info4Desc: 'Get incident, recovery, update, and maintenance notifications at the email address you subscribe with.',
+      howTitle: 'How status is checked',
+      how1: 'A Cloudflare Workers Cron Trigger sends a GET request every 5 minutes to each service\'s public URL or health endpoint, such as /api/health.',
+      how2: 'An HTTP 200 response with the expected body within 10 seconds is recorded as operational; a response slower than 2.5 seconds is marked degraded.',
+      how3: 'Two consecutive failed checks (about 10 minutes) open an incident automatically, and two consecutive normal checks mark it resolved.',
+      how4: 'During a scheduled maintenance window, affected services show as maintenance and errors in that window do not open duplicate incidents.',
+      how5: 'Results are stored by day for the last 90 days as uptime, average response time, and check count. While the page is open in a browser it refreshes every minute.',
+      historyStatic: 'Recent incidents and scheduled maintenance will appear here alongside automated check results.',
       loading: 'Loading…',
       subTitle: 'Get status alerts by email',
       subDesc: 'We will email you when an OpenCard service has an incident or recovers. You can unsubscribe at any time.',
@@ -439,6 +473,7 @@
       group.forEach(function (s) {
         var name = lang === 'en' ? (s.nameEn || s.name) : (s.name || s.nameEn);
         var desc = lang === 'en' ? (s.descEn || s.desc) : (s.desc || s.descEn);
+        var domain = String(s.url || '').replace(/^https?:\/\//, '').replace(/\/+$/, '');
         var cls = statusClass(s.status);
         var opened = !!openDetails[s.id];
         var ms = s.responseMs != null ? s.responseMs + 'ms' : '—';
@@ -448,7 +483,7 @@
             '<span class="dot ' + cls + '"></span>' +
             '<div class="svc-text">' +
               '<a class="svc-name" href="' + esc(s.url) + '" target="_blank" rel="noopener" data-stop="1">' + esc(name) + ' <span class="ext">↗</span></a>' +
-              '<span class="svc-desc">' + esc(desc) + '</span>' +
+              '<span class="svc-desc"><span class="svc-domain">' + esc(domain) + '</span> · ' + esc(desc) + '</span>' +
             '</div>' +
           '</div>' +
           '<div class="svc-metrics">' +
