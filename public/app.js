@@ -46,6 +46,7 @@
       heroErrorSub: '잠시 후 다시 시도해 주세요.',
       lastChecked: '마지막 확인',
       autoCheck: '5분마다 자동 점검',
+      autoCheckNote: '5분마다 자동 점검 · 상태는 변경 시 즉시, 평소 30분마다 저장',
       updatedAt: '업데이트',
       statusOperational: '정상',
       statusDegraded: '응답 지연',
@@ -125,6 +126,7 @@
       heroErrorSub: 'Please try again in a moment.',
       lastChecked: 'Last checked',
       autoCheck: 'Auto-check every 5 min',
+      autoCheckNote: 'Auto-check every 5 min · state saved on change, otherwise every 30 min',
       updatedAt: 'Updated',
       statusOperational: 'Operational',
       statusDegraded: 'Degraded',
@@ -324,7 +326,7 @@
     orb.className = 'hero-orb ' + ({ operational: 'ok', degraded: 'warn', outage: 'bad', maintenance: 'maint' })[overall];
 
     var updated = data.updatedAt ? fmtDateTime(data.updatedAt, true) : '—';
-    $('heroSub').innerHTML = esc(t('lastChecked')) + ' <b>' + esc(updated) + '</b> · ' + esc(t('autoCheck'));
+    $('heroSub').innerHTML = esc(t('lastChecked')) + ' <b>' + esc(updated) + '</b> · ' + esc(t('autoCheckNote'));
 
     var st = data.stats || {};
     $('statUptime').textContent = st.uptime90 == null ? '—' : uptimeFmt(st.uptime90);

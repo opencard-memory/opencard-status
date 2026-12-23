@@ -22,6 +22,11 @@ const MAX_SUBSCRIBERS = 25;
 const MAX_ALERT_SENDS_PER_RUN = 22;
 const STATE_KEY = "state:v1";
 const DAY_MS = 86400000;
+// Checks run every 5 minutes, but Workers KV is only written when something changed
+// (service status, incidents, maintenance windows, day rollover, admin actions) or at
+// most this often. Free plan KV allows 1,000 writes/day per account; 5-min state saves
+// alone were 288/day, while 30-min periodic saves are 48/day.
+const STATE_SAVE_INTERVAL_MS = 30 * 60 * 1000;
 
 const CATEGORIES = [
   { id: "core", name: "핵심 서비스", nameEn: "Core" },
@@ -409,13 +414,30 @@ function buildAutoIncident(svc, res, nowIso) {
  * Run all health checks, record history, detect state changes and (optionally) email subscribers.
  * Consecutive bad checks (2 in a row, ~10 min) are required before an automatic incident is opened
  * or resolved, so a single flaky probe does not spam subscribers.
+ *
+ * KV write saving: a health check still runs every 5 minutes, but `state:v1` is only written
+ * immediately when (a) any service status changes (including entering/leaving a maintenance
+ * window), (b) an automatic incident is opened, escalated or resolved, (c) the KST or UTC day
+ * changes, or (d) the run was forced (admin manual check). Otherwise the state is persisted at
+ * most once per STATE_SAVE_INTERVAL_MS. A skipped run does not change anything in KV, so the
+ * persisted streak counters (`track`) stay consistent: a status change always saves first, which
+ * is what feeds the 2-consecutive-check incident detection and recovery logic.
  */
 async function runChecks(env, opts = {}) {
   const state = await getState(env);
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
   const dateKey = kstDate(now);
+  const utcDayKey = new Date(now).toISOString().slice(0, 10);
   const cutoff = kstDate(now - (HISTORY_DAYS + 5) * DAY_MS);
+
+  const prevSavedMs = state.updatedAt ? Date.parse(state.updatedAt) : NaN;
+  const hasPrevSave = Number.isFinite(prevSavedMs);
+  const dayChanged = !hasPrevSave
+    || kstDate(prevSavedMs) !== dateKey
+    || new Date(prevSavedMs).toISOString().slice(0, 10) !== utcDayKey;
+  let statusChanged = false;
+  let incidentChanged = false;
 
   const results = await Promise.all(
     SERVICES.map(async (svc) => ({ svc, res: await checkOne(svc, env) }))
@@ -446,6 +468,14 @@ async function runChecks(env, opts = {}) {
     if (isBad) { tr.bad += 1; tr.good = 0; } else { tr.good += 1; tr.bad = 0; }
 
     const underMaint = !!activeMaintenanceFor(state, svc.id, now);
+    // Effective status includes an in-progress maintenance window, so entering or leaving one
+    // is also treated as a status change even though the raw probe result may be unchanged.
+    const prevUnderMaint = hasPrevSave ? !!activeMaintenanceFor(state, svc.id, prevSavedMs) : false;
+    const prevRawStatus = prev.status || "unknown";
+    const prevEffective = prevUnderMaint ? "maintenance" : prevRawStatus;
+    const curEffective = underMaint ? "maintenance" : res.status;
+    if (prevRawStatus !== res.status || prevEffective !== curEffective) statusChanged = true;
+
     const openAuto = state.incidents.find(
       (i) => i.auto === true && i.serviceId === svc.id && i.status !== "resolved" && i.status !== "completed"
     );
@@ -456,6 +486,7 @@ async function runChecks(env, opts = {}) {
         const inc = buildAutoIncident(svc, res, nowIso);
         state.incidents.unshift(inc);
         events.push({ type: "incident_open", incident: inc, svc });
+        incidentChanged = true;
       } else if (openAuto && res.status === "outage" && openAuto.severity !== "major" && prev.status === "degraded") {
         openAuto.severity = "major";
         openAuto.status = "investigating";
@@ -464,6 +495,7 @@ async function runChecks(env, opts = {}) {
           message: "장애 수준이 서비스 중단으로 확대되었습니다.",
           messageEn: "The incident has escalated to a full outage.",
         });
+        incidentChanged = true;
       }
     }
 
@@ -476,20 +508,35 @@ async function runChecks(env, opts = {}) {
         messageEn: "The service has recovered and is responding normally.",
       });
       events.push({ type: "incident_resolved", incident: openAuto, svc });
+      incidentChanged = true;
     }
   }
 
   // Prune very old resolved incidents (keep ~180 days).
   const incCutoff = now - 180 * DAY_MS;
+  const incidentsBefore = state.incidents.length;
   state.incidents = state.incidents.filter((i) => {
     const t = Date.parse(i.resolvedAt || i.startedAt || 0);
     return !Number.isFinite(t) || t >= incCutoff || (i.status !== "resolved" && i.status !== "completed");
   });
+  if (state.incidents.length !== incidentsBefore) incidentChanged = true;
 
-  state.updatedAt = nowIso;
-  state.checkCount = (state.checkCount || 0) + 1;
-  state.lastTrigger = opts.trigger || "cron";
-  await putState(env, state);
+  const forceSave = opts.force === true || opts.trigger === "manual";
+  const intervalElapsed = !hasPrevSave || now - prevSavedMs >= STATE_SAVE_INTERVAL_MS;
+  const saveReasons = [];
+  if (forceSave) saveReasons.push("force");
+  if (dayChanged) saveReasons.push("day");
+  if (statusChanged) saveReasons.push("status");
+  if (incidentChanged) saveReasons.push("incident");
+  if (intervalElapsed) saveReasons.push("interval");
+  const shouldSave = saveReasons.length > 0;
+
+  if (shouldSave) {
+    state.updatedAt = nowIso;
+    state.checkCount = (state.checkCount || 0) + 1;
+    state.lastTrigger = opts.trigger || "cron";
+    await putState(env, state);
+  }
 
   let notified = null;
   if (opts.notify !== false && events.length) {
@@ -508,6 +555,8 @@ async function runChecks(env, opts = {}) {
     events: events.map((e) => ({ type: e.type, id: e.incident.id, service: e.svc.id })),
     notified,
     at: nowIso,
+    saved: shouldSave,
+    saveReasons,
   };
 }
 
@@ -1035,7 +1084,8 @@ async function handleAdmin(request, env, url) {
   }
 
   if (path === "check" && method === "POST") {
-    const r = await runChecks(env, { notify: false, trigger: "manual" });
+    // Manual checks always persist the fresh results to KV (force: true).
+    const r = await runChecks(env, { notify: false, trigger: "manual", force: true });
     return json({ ok: true, result: r });
   }
 

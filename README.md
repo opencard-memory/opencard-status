@@ -10,7 +10,7 @@
 | --- | --- |
 | 프론트엔드 + API + Cron | Cloudflare Worker `opencard-status` (단일 ES 모듈, `dist/worker.js`) |
 | 상태 저장 | Workers KV 네임스페이스 `opencard-status` (바인딩 `STATUS_KV`, 키 `state:v1`·`sub:<token>`) |
-| 헬스 체크 | Cron Trigger `*/5 * * * *` (5분마다 21개 서비스 점검, 첫 응답 200·본문 확인·응답 시간 기록) |
+| 헬스 체크 | Cron Trigger `*/5 * * * *` (5분마다 21개 서비스 점검, 첫 응답 200·본문 확인·응답 시간 기록). KV `state:v1` 저장은 상태 변경·장애/점검 변경·날짜 변경·관리자 수동 점검 시 즉시, 그 외에는 30분마다 1회 |
 | 이메일 알림 | Resend API (`status@opencard.uk`, 도메인 `opencard.uk` DKIM/SPF 검증 완료) |
 | 도메인 | `status.opencard.uk` — Workers Custom Domain (Cloudflare DNS `opencard.uk` 존) |
 | 정적 자산 | `public/` — `/`, `/terms`, `/privacy`, `/admin`, `/robots.txt`, `/sitemap.xml`, `/404` |
@@ -86,7 +86,7 @@ python3 scripts/deploy.py
 ### Workers Free 플랜 한도 설계
 
 - **fetch 서브리퀘스트 50회/호출**: 헬스 체크 21회 + 알림 메일 최대 22통(`MAX_ALERT_SENDS_PER_RUN`)으로 제한. 구독자 상한 25명(`MAX_SUBSCRIBERS`, 초과 시 429 `too_many`).
-- **KV 일일 한도(계정)**: 쓰기 1,000회/일 — 5분 Cron의 상태 저장은 약 288회/일로 여유 있음. 목록 호출은 구독자 확인·어드민 조회 때만 사용.
+- **KV 일일 한도(계정)**: 쓰기 1,000회/일 — 5분 Cron은 매번 점검하되 KV 저장은 **상태 변경(정상·지연·중단·점검 포함), 자동 장애 발생·확대·복구, KST/UTC 날짜 변경, 관리자 수동 점검(`/api/admin/check`) 시 즉시**, 그 외에는 30분(`STATE_SAVE_INTERVAL_MS`)마다 1회만 수행합니다. 기존 288회/일 → 약 48회/일(+ 상태 변경 시)로 약 240회/일 절감. 목록 호출은 구독자 확인·어드민 조회 때만 사용.
 
 ### Resend (이메일 발송)
 
@@ -108,6 +108,8 @@ python3 scripts/deploy.py
 ```
 
 구독자는 `sub:<token>` 키에 `{email, lang, createdAt, confirmed, confirmedAt?}`로 저장됩니다.
+
+> `updatedAt`·서비스 `checkedAt`은 **마지막 KV 저장 시점**을 나타내며, 상태 변경이 없으면 최대 30분 지연될 수 있습니다. 일별 이력의 `t`(검사 횟수)는 저장된 점검 기준으로 집계되며, 90일 가동률(%)은 `(t - down) / t` 비율로 계산되어 저장 주기와 무관하게 유지됩니다.
 
 ## 파일 구성
 
