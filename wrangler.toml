@@ -17,7 +17,9 @@ pattern = "status.opencard.uk"
 custom_domain = true
 
 # Secrets (set with `wrangler secret put`, never committed):
-#   STATUS_ADMIN_TOKEN — admin console / admin API bearer token
-#   RESEND_API_KEY     — Resend sending-only API key (status@opencard.uk)
+#   STATUS_ADMIN_TOKEN        — admin console / admin API bearer token
+#   RESEND_API_KEY            — Resend sending-only API key (status@opencard.uk)
+#   UPSTASH_REDIS_REST_URL    — Upstash Redis REST URL (opencard-edge hot state cache)
+#   UPSTASH_REDIS_REST_TOKEN  — Upstash Redis REST token (opencard-edge hot state cache)
 [vars]
 SITE_URL = "https://status.opencard.uk"

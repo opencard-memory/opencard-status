@@ -5,10 +5,13 @@ Required environment variables (kept in the vault, never in the repo):
   CLOUDFLARE_STATUS_TOKEN   Cloudflare API token (Workers Scripts/KV/Pages Edit, DNS/Workers Routes Edit on opencard.uk)
   STATUS_ADMIN_TOKEN        Admin API token (issued by `vault`)
   RESEND_API_KEY            Resend API key (sending access) for status@opencard.uk alerts
+  UPSTASH_REDIS_REST_URL    Upstash Redis REST URL (opencard-edge, vault)
+  UPSTASH_REDIS_REST_TOKEN  Upstash Redis REST token (opencard-edge, vault)
 
 Usage:
   CLOUDFLARE_STATUS_TOKEN="$CLOUDFLARE_STATUS_TOKEN" STATUS_ADMIN_TOKEN="$STATUS_ADMIN_TOKEN" \
-  RESEND_API_KEY="$RESEND_API_KEY" python3 scripts/deploy.py
+  RESEND_API_KEY="$RESEND_API_KEY" UPSTASH_REDIS_REST_URL="$UPSTASH_REDIS_REST_URL" \
+  UPSTASH_REDIS_REST_TOKEN="$UPSTASH_REDIS_REST_TOKEN" python3 scripts/deploy.py
 """
 import json
 import os
@@ -31,6 +34,8 @@ HOSTNAME = "status.opencard.uk"
 TOKEN = os.environ.get("CLOUDFLARE_STATUS_TOKEN", "")
 ADMIN_TOKEN = os.environ.get("STATUS_ADMIN_TOKEN", "")
 RESEND_KEY = os.environ.get("RESEND_API_KEY", "")
+UPSTASH_URL = os.environ.get("UPSTASH_REDIS_REST_URL", "")
+UPSTASH_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN", "")
 
 
 def multipart(fields):
@@ -95,6 +100,8 @@ def upload_worker(kv_id):
             {"type": "kv_namespace", "name": "STATUS_KV", "namespace_id": kv_id},
             {"type": "secret_text", "name": "STATUS_ADMIN_TOKEN", "text": ADMIN_TOKEN},
             {"type": "secret_text", "name": "RESEND_API_KEY", "text": RESEND_KEY},
+            {"type": "secret_text", "name": "UPSTASH_REDIS_REST_URL", "text": UPSTASH_URL},
+            {"type": "secret_text", "name": "UPSTASH_REDIS_REST_TOKEN", "text": UPSTASH_TOKEN},
             {"type": "plain_text", "name": "SITE_URL", "text": "https://status.opencard.uk"},
             {"type": "service", "name": "SVC_DEVELOPERS", "service": "opencard-developers", "environment": "production"},
             {"type": "service", "name": "SVC_SUPPORT", "service": "opencard-support", "environment": "production"},
@@ -150,8 +157,8 @@ def ensure_custom_domain():
 
 
 def main():
-    if not TOKEN or not ADMIN_TOKEN or not RESEND_KEY:
-        raise SystemExit("missing env: CLOUDFLARE_STATUS_TOKEN / STATUS_ADMIN_TOKEN / RESEND_API_KEY")
+    if not TOKEN or not ADMIN_TOKEN or not RESEND_KEY or not UPSTASH_URL or not UPSTASH_TOKEN:
+        raise SystemExit("missing env: CLOUDFLARE_STATUS_TOKEN / STATUS_ADMIN_TOKEN / RESEND_API_KEY / UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN")
     kv_id = ensure_kv()
     print("kv namespace:", kv_id)
     upload_worker(kv_id)

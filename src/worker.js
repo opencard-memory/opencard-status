@@ -21,12 +21,15 @@ const SLOW_MS = 2500;
 const MAX_SUBSCRIBERS = 25;
 const MAX_ALERT_SENDS_PER_RUN = 22;
 const STATE_KEY = "state:v1";
+const HOT_STATE_KEY = "oc:status:state:v1";
 const DAY_MS = 86400000;
-// Checks run every 5 minutes, but Workers KV is only written when something changed
-// (service status, incidents, maintenance windows, day rollover, admin actions) or at
-// most this often. Free plan KV allows 1,000 writes/day per account; 5-min state saves
-// alone were 288/day, while 30-min periodic saves are 48/day.
-const STATE_SAVE_INTERVAL_MS = 30 * 60 * 1000;
+// Checks run every 5 minutes. The fresh state (latest probe results, today's history
+// counters, streaks, incidents) is written to Upstash Redis every run; Workers KV keeps
+// the durable 90-day record and is written only on permanent changes (incidents, day
+// rollover, admin actions, manual checks) or as a periodic backup. Free plan KV allows
+// 1,000 writes/day per account; 5-min KV saves were 288/day.
+const STATE_SAVE_INTERVAL_MS = 30 * 60 * 1000; // KV-only fallback cadence when Upstash is unavailable
+const STATE_KV_BACKUP_MS = 6 * 60 * 60 * 1000; // durable KV backup while Upstash is serving the hot state
 
 const CATEGORIES = [
   { id: "core", name: "핵심 서비스", nameEn: "Core" },
@@ -283,8 +286,7 @@ function defaultState() {
   };
 }
 
-async function getState(env) {
-  const raw = await env.STATUS_KV.get(STATE_KEY, "json");
+function normalizeState(raw) {
   if (!raw || typeof raw !== "object") return defaultState();
   const base = defaultState();
   return {
@@ -298,8 +300,79 @@ async function getState(env) {
   };
 }
 
-async function putState(env, state) {
+/* ------------------------------------------------------------------ */
+/* Upstash Redis (REST) — hot state cache                              */
+/* ------------------------------------------------------------------ */
+
+const REDIS_TIMEOUT_MS = 2500;
+
+function redisConfigured(env) {
+  return !!(env && env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN);
+}
+
+// Single-command POST to the Upstash REST root. Returns null on any failure (network,
+// timeout, quota, wrong auth, Redis error) so callers can fall back to Workers KV.
+async function redisCmd(env, ...command) {
+  if (!redisConfigured(env)) return null;
+  const base = String(env.UPSTASH_REDIS_REST_URL).replace(/\/+$/, "");
+  try {
+    const res = await fetch(base, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + env.UPSTASH_REDIS_REST_TOKEN,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(command.map(String)),
+      signal: AbortSignal.timeout(REDIS_TIMEOUT_MS),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || typeof data !== "object" || Object.prototype.hasOwnProperty.call(data, "error")) return null;
+    return data.result === undefined ? null : data.result;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function loadHotState(env) {
+  const raw = await redisCmd(env, "GET", HOT_STATE_KEY);
+  if (!raw || typeof raw !== "string") return null;
+  try {
+    const obj = JSON.parse(raw);
+    return obj && typeof obj === "object" ? obj : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function saveHotState(env, state) {
+  try {
+    return (await redisCmd(env, "SET", HOT_STATE_KEY, JSON.stringify(state))) === "OK";
+  } catch (e) {
+    return false;
+  }
+}
+
+// Reads prefer the Upstash hot state and fall back to Workers KV.
+async function getState(env) {
+  const hot = await loadHotState(env);
+  if (hot) return normalizeState(hot);
+  const raw = await env.STATUS_KV.get(STATE_KEY, "json");
+  return normalizeState(raw);
+}
+
+async function putKvState(env, state) {
   await env.STATUS_KV.put(STATE_KEY, JSON.stringify(state));
+}
+
+// Durable writes (admin incident/maintenance/subscriber actions) go to Workers KV and are
+// mirrored to the Upstash hot state so the next cron run does not resurrect stale data.
+async function putState(env, state) {
+  const nowIso = new Date().toISOString();
+  if (!state.updatedAt) state.updatedAt = nowIso;
+  state.kvSavedAt = nowIso;
+  await putKvState(env, state);
+  await saveHotState(env, state);
 }
 
 function maintPhase(m, now = Date.now()) {
@@ -415,16 +488,28 @@ function buildAutoIncident(svc, res, nowIso) {
  * Consecutive bad checks (2 in a row, ~10 min) are required before an automatic incident is opened
  * or resolved, so a single flaky probe does not spam subscribers.
  *
- * KV write saving: a health check still runs every 5 minutes, but `state:v1` is only written
- * immediately when (a) any service status changes (including entering/leaving a maintenance
- * window), (b) an automatic incident is opened, escalated or resolved, (c) the KST or UTC day
- * changes, or (d) the run was forced (admin manual check). Otherwise the state is persisted at
- * most once per STATE_SAVE_INTERVAL_MS. A skipped run does not change anything in KV, so the
- * persisted streak counters (`track`) stay consistent: a status change always saves first, which
- * is what feeds the 2-consecutive-check incident detection and recovery logic.
+ * Storage split (Upstash Redis + Workers KV):
+ *  - Every 5-minute run writes the fresh state (latest probe results, today's history counters,
+ *    streaks) to the Upstash Redis hot key. Public reads (`/api/status`, the SSR page, admin
+ *    state) use that hot state first and fall back to Workers KV when Upstash is unavailable.
+ *  - Workers KV keeps the durable 90-day record and is written only when something permanent
+ *    changed: an automatic incident is opened/escalated/resolved, the KST or UTC day changes
+ *    (locking in the day's history), an admin forced a manual check, or the periodic
+ *    STATE_KV_BACKUP_MS mirror is due.
+ *  - If Upstash is not configured or a request fails, the worker falls back to the previous
+ *    KV-only cadence: save on status change / every STATE_SAVE_INTERVAL_MS so nothing is lost.
  */
 async function runChecks(env, opts = {}) {
-  const state = await getState(env);
+  // Read both stores: an admin action writes KV then mirrors to Upstash, so if that mirror
+  // failed, KV carries the newer updatedAt and must win over the stale hot copy.
+  const [kvRaw, hotRaw] = await Promise.all([
+    env.STATUS_KV.get(STATE_KEY, "json").catch(() => null),
+    loadHotState(env),
+  ]);
+  const hotMs = hotRaw && hotRaw.updatedAt ? Date.parse(hotRaw.updatedAt) : NaN;
+  const kvMs = kvRaw && kvRaw.updatedAt ? Date.parse(kvRaw.updatedAt) : NaN;
+  const useKv = !!kvRaw && (!hotRaw || (Number.isFinite(kvMs) && (!Number.isFinite(hotMs) || kvMs > hotMs)));
+  const state = normalizeState(useKv ? kvRaw : hotRaw);
   const now = Date.now();
   const nowIso = new Date(now).toISOString();
   const dateKey = kstDate(now);
@@ -433,6 +518,7 @@ async function runChecks(env, opts = {}) {
 
   const prevSavedMs = state.updatedAt ? Date.parse(state.updatedAt) : NaN;
   const hasPrevSave = Number.isFinite(prevSavedMs);
+  const prevKvMs = state.kvSavedAt ? Date.parse(state.kvSavedAt) : (hasPrevSave && !hotRaw ? prevSavedMs : NaN);
   const dayChanged = !hasPrevSave
     || kstDate(prevSavedMs) !== dateKey
     || new Date(prevSavedMs).toISOString().slice(0, 10) !== utcDayKey;
@@ -523,19 +609,32 @@ async function runChecks(env, opts = {}) {
 
   const forceSave = opts.force === true || opts.trigger === "manual";
   const intervalElapsed = !hasPrevSave || now - prevSavedMs >= STATE_SAVE_INTERVAL_MS;
+  const kvBackupElapsed = !Number.isFinite(prevKvMs) || now - prevKvMs >= STATE_KV_BACKUP_MS;
+
+  state.updatedAt = nowIso;
+  state.checkCount = (state.checkCount || 0) + 1;
+  state.lastTrigger = opts.trigger || "cron";
+
+  // 1) Hot state -> Upstash Redis (every run while Upstash is healthy).
+  const cacheSaved = redisConfigured(env) ? await saveHotState(env, state) : false;
+
+  // 2) Durable state -> Workers KV only for permanent changes / backup / forced checks.
   const saveReasons = [];
   if (forceSave) saveReasons.push("force");
   if (dayChanged) saveReasons.push("day");
-  if (statusChanged) saveReasons.push("status");
   if (incidentChanged) saveReasons.push("incident");
-  if (intervalElapsed) saveReasons.push("interval");
+  if (kvBackupElapsed) saveReasons.push("backup");
+  if (!cacheSaved) {
+    // Upstash unavailable: keep the old KV-only behavior so state and streaks still persist.
+    if (statusChanged) saveReasons.push("status");
+    if (intervalElapsed || !hotRaw) saveReasons.push("interval");
+  }
   const shouldSave = saveReasons.length > 0;
 
   if (shouldSave) {
-    state.updatedAt = nowIso;
-    state.checkCount = (state.checkCount || 0) + 1;
-    state.lastTrigger = opts.trigger || "cron";
-    await putState(env, state);
+    state.kvSavedAt = nowIso;
+    await putKvState(env, state);
+    if (cacheSaved) await saveHotState(env, state).catch(() => false);
   }
 
   let notified = null;
@@ -557,6 +656,7 @@ async function runChecks(env, opts = {}) {
     at: nowIso,
     saved: shouldSave,
     saveReasons,
+    cacheSaved,
   };
 }
 
@@ -1219,8 +1319,8 @@ function renderIndexSsr(state, lang = "ko") {
   const heroTitle = heroKeys[overall] || heroKeys.operational;
   const updatedStr = data.updatedAt ? ssrFmtDateTime(data.updatedAt, en, true) : "—";
   const heroSub = en
-    ? "Last checked <b>" + esc(updatedStr) + "</b> · Auto-check every 5 min · state saved on change, otherwise every 30 min"
-    : "마지막 확인 <b>" + esc(updatedStr) + "</b> · 5분마다 자동 점검 · 상태는 변경 시 즉시, 평소 30분마다 저장";
+    ? "Last checked <b>" + esc(updatedStr) + "</b> · Auto-check every 5 min · live status cached in Upstash Redis, incidents and history saved to KV"
+    : "마지막 확인 <b>" + esc(updatedStr) + "</b> · 5분마다 자동 점검 · 최신 상태는 Upstash Redis 캐시, 장애·이력은 KV에 영구 저장";
   const st = data.stats || {};
   const uptimeVal = st.uptime90 == null ? "—" : ssrUptimeFmt(st.uptime90);
   const avg = st.currentAvgMs != null ? st.currentAvgMs : st.avgResponseMs90;

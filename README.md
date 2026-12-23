@@ -71,22 +71,25 @@ python3 scripts/build.py        # -> dist/worker.js
 CLOUDFLARE_STATUS_TOKEN="$CLOUDFLARE_STATUS_TOKEN" \
 STATUS_ADMIN_TOKEN="$STATUS_ADMIN_TOKEN" \
 RESEND_API_KEY="$RESEND_API_KEY" \
+UPSTASH_REDIS_REST_URL="$UPSTASH_REDIS_REST_URL" \
+UPSTASH_REDIS_REST_TOKEN="$UPSTASH_REDIS_REST_TOKEN" \
 python3 scripts/deploy.py
 ```
 
-- 비밀 값은 저장소에 넣지 않습니다. 모두 `vault`(CLOUDFLARE_STATUS_TOKEN, STATUS_ADMIN_TOKEN, RESEND_API_KEY)에 있으며, `scripts/deploy.py`가 Worker 비밀 바인딩(`secret_text`)으로 주입합니다.
+- 비밀 값은 저장소에 넣지 않습니다. 모두 `vault`(CLOUDFLARE_STATUS_TOKEN, STATUS_ADMIN_TOKEN, RESEND_API_KEY, UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN)에 있으며, `scripts/deploy.py`가 Worker 비밀 바인딩(`secret_text`)으로 주입합니다.
 - 배포 후 `POST /api/admin/check`로 첫 점검을 실행합니다.
 
 ### Cloudflare 리소스
 
-- Worker: `opencard-status` · Cron: `*/5 * * * *` · 바인딩: `STATUS_KV`(KV `opencard-status`), `STATUS_ADMIN_TOKEN`, `RESEND_API_KEY`, `SITE_URL`
+- Worker: `opencard-status` · Cron: `*/5 * * * *` · 바인딩: `STATUS_KV`(KV `opencard-status`), `STATUS_ADMIN_TOKEN`, `RESEND_API_KEY`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `SITE_URL`
+- Upstash Redis `opencard-edge` (Tokyo `ap-northeast-1`, Free 250 MB / 500k commands·month) — 핫 상태 키 `oc:status:state:v1`
 - 서비스 바인딩: `SVC_DEVELOPERS`·`SVC_SUPPORT`·`SVC_BLOG`·`SVC_PASTE`·`SVC_GO` — 같은 `opencard.uk` 존의 다른 Worker는 공개 도메인으로 fetch하면 더미 오리진(AAAA `100::`)으로 가 522가 되므로, 서비스 바인딩으로 직접 호출해 점검합니다(`scripts/deploy.py`가 바인딩을 함께 업로드).
 - 라우트: Zone `opencard.uk`의 Worker Route `status.opencard.uk/*` → `opencard-status` + 프록시 DNS `status` AAAA `100::` (Cloudflare가 Worker에서 응답). `scripts/deploy.py`가 자동으로 맞춥니다.
 
 ### Workers Free 플랜 한도 설계
 
 - **fetch 서브리퀘스트 50회/호출**: 헬스 체크 21회 + 알림 메일 최대 22통(`MAX_ALERT_SENDS_PER_RUN`)으로 제한. 구독자 상한 25명(`MAX_SUBSCRIBERS`, 초과 시 429 `too_many`).
-- **KV 일일 한도(계정)**: 쓰기 1,000회/일 — 5분 Cron은 매번 점검하되 KV 저장은 **상태 변경(정상·지연·중단·점검 포함), 자동 장애 발생·확대·복구, KST/UTC 날짜 변경, 관리자 수동 점검(`/api/admin/check`) 시 즉시**, 그 외에는 30분(`STATE_SAVE_INTERVAL_MS`)마다 1회만 수행합니다. 기존 288회/일 → 약 48회/일(+ 상태 변경 시)로 약 240회/일 절감. 목록 호출은 구독자 확인·어드민 조회 때만 사용.
+- **KV 일일 한도(계정)**: 쓰기 1,000회/일 — 5분 Cron은 매번 점검하고 최신 상태(서비스 결과·오늘 이력 카운터·연속 카운터)는 **매 실행 Upstash Redis `oc:status:state:v1`에 저장**합니다. Workers KV(영구 기록: 장애·유지보수·90일 이력)는 **자동 장애 발생·확대·복구, KST/UTC 날짜 변경, 관리자 수동 점검(`/api/admin/check`)·관리자 CRUD, 6시간 주기 백업(`STATE_KV_BACKUP_MS`)** 때만 씁니다 → 평시 약 6회/일(날짜 2 + 백업 4) + 장애/관리자 작업. Upstash가 설정되지 않았거나 요청이 실패하면 기존 KV 전용 동작(상태 변경 시 또는 30분 `STATE_SAVE_INTERVAL_MS`)으로 자동 폴백합니다. 목록 호출은 구독자 확인·어드민 조회 때만 사용.
 
 ### Resend (이메일 발송)
 
@@ -109,7 +112,7 @@ python3 scripts/deploy.py
 
 구독자는 `sub:<token>` 키에 `{email, lang, createdAt, confirmed, confirmedAt?}`로 저장됩니다.
 
-> `updatedAt`·서비스 `checkedAt`은 **마지막 KV 저장 시점**을 나타내며, 상태 변경이 없으면 최대 30분 지연될 수 있습니다. 일별 이력의 `t`(검사 횟수)는 저장된 점검 기준으로 집계되며, 90일 가동률(%)은 `(t - down) / t` 비율로 계산되어 저장 주기와 무관하게 유지됩니다.
+> KV의 `state:v1`은 영구 기록(장애·유지보수·90일 이력·streak)이며, 공개 읽기(`/api/status`·SSR 페이지·어드민 상태)는 Upstash Redis 핫 상태 `oc:status:state:v1`을 먼저 읽고 없거나 실패하면 KV로 폴백합니다. `updatedAt`·서비스 `checkedAt`은 마지막 5분 점검 시점(핫 상태 기준)이고, KV의 `kvSavedAt`이 마지막 KV(영구) 저장 시점입니다. 90일 가동률(%)은 `(t - down) / t` 비율이라 핫 상태/KV 어느 쪽에서 계산해도 동일합니다.
 
 ## 파일 구성
 
